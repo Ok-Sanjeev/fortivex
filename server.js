@@ -40,6 +40,80 @@ const MIME_TYPES = {
     '.ico': 'image/x-icon'
 };
 
+// Strict static file allowlist — never expose server source, db/, tests/, or config files
+const STATIC_ALLOWLIST = new Set([
+    '/index.html',
+    '/game.js',
+    '/ui.js',
+    '/ai.js',
+    '/audio.js',
+    '/ranks.js',
+    '/styles.css',
+    '/manifest.json',
+    '/sw.js',
+    '/privacy.html'
+]);
+
+const DEFAULT_ALLOWED_ORIGINS = [
+    'http://localhost',
+    'https://localhost',
+    'capacitor://localhost',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'https://fortivex.onrender.com'
+];
+
+const ENV_ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
+    : [];
+
+function getAllowedCorsOrigin(req) {
+    if (!req || !req.headers) return null;
+    const origin = req.headers.origin;
+    if (!origin) return null;
+
+    const host = req.headers.host;
+    if (host && (origin === `http://${host}` || origin === `https://${host}`)) {
+        return origin;
+    }
+
+    if (ENV_ALLOWED_ORIGINS.length > 0) {
+        return ENV_ALLOWED_ORIGINS.includes(origin) ? origin : null;
+    }
+
+    return DEFAULT_ALLOWED_ORIGINS.includes(origin) ? origin : null;
+}
+
+const CSP_POLICY = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' ws: wss: https://fortivex.onrender.com wss://fortivex.onrender.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'"
+].join('; ');
+
+function getSecurityHeaders(req, extraHeaders = {}) {
+    const headers = {
+        'Content-Security-Policy': CSP_POLICY,
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        ...extraHeaders
+    };
+    const allowedOrigin = getAllowedCorsOrigin(req);
+    if (allowedOrigin) {
+        headers['Access-Control-Allow-Origin'] = allowedOrigin;
+        headers['Vary'] = 'Origin';
+        headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+        headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
+    }
+    return headers;
+}
+
 // ==========================================
 // REAL-TIME STATE ENGINE: CLIENTS & ROOMS
 // ==========================================
@@ -300,15 +374,12 @@ function parseJsonBody(req, callback) {
 }
 
 function sendJson(res, statusCode, data) {
-    res.writeHead(statusCode, {
+    res.writeHead(statusCode, getSecurityHeaders(res._req, {
         'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
         'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
         'Pragma': 'no-cache',
         'Expires': '0'
-    });
+    }));
     res.end(JSON.stringify(data));
 }
 
@@ -336,6 +407,7 @@ function serializeRoom(room) {
 // HTTP SERVER & REST API
 // ==========================================
 const server = http.createServer((req, res) => {
+    res._req = req;
     const clientIp = req.socket.remoteAddress || 'unknown';
     const parsedUrl = url.parse(req.url, true);
     const reqPath = parsedUrl.pathname;
@@ -346,11 +418,7 @@ const server = http.createServer((req, res) => {
     }
 
     if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-        });
+        res.writeHead(204, getSecurityHeaders(req));
         res.end();
         return;
     }
@@ -996,15 +1064,20 @@ const server = http.createServer((req, res) => {
     }
 
     // ==========================================
-    // STATIC FILE SERVING
+    // STATIC FILE SERVING (Strict Allowlist)
     // ==========================================
-    let filePathStr = reqPath === '/' ? '/index.html' : reqPath;
-    const safePath = path.normalize(filePathStr).replace(/^(\.\.[\/\\])+/, '');
-    const filePath = path.join(DIR, safePath);
+    const mappedPath = reqPath === '/' ? '/index.html' : reqPath;
+    if (req.method !== 'GET' || !STATIC_ALLOWLIST.has(mappedPath)) {
+        res.writeHead(404, getSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' }));
+        res.end('404 Not Found');
+        return;
+    }
+
+    const filePath = path.join(DIR, mappedPath.slice(1));
 
     fs.stat(filePath, (err, stats) => {
         if (err || !stats.isFile()) {
-            res.writeHead(404, { 'Content-Type': 'text/plain' });
+            res.writeHead(404, getSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' }));
             res.end('404 Not Found');
             return;
         }
@@ -1012,13 +1085,12 @@ const server = http.createServer((req, res) => {
         const ext = path.extname(filePath).toLowerCase();
         const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-        const headers = {
+        const headers = getSecurityHeaders(req, {
             'Content-Type': contentType,
-            'Access-Control-Allow-Origin': '*',
             'Cache-Control': 'no-cache, no-store, must-revalidate, max-age=0',
             'Pragma': 'no-cache',
             'Expires': '0'
-        };
+        });
         if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
             headers['Clear-Site-Data'] = '"cache"';
         }

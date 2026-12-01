@@ -10,4 +10,5 @@ Thumbs.db
 android/app/build/
 android/build/
 .gradle/
+db/
 

@@ -1,0 +1,6 @@
+db/
+node_modules/
+.git/
+tests/
+android/
+*.md
