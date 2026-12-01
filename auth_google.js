@@ -101,8 +101,11 @@ async function verifyGoogleIdToken(idToken, expectedClientId = process.env.GOOGL
         return { valid: false, error: `Invalid issuer: ${payload.iss}` };
     }
 
-    // 4. Validate Audience (if configured)
-    if (expectedClientId && payload.aud !== expectedClientId) {
+    // 4. Validate Audience (fail closed if GOOGLE_CLIENT_ID is not configured)
+    if (!expectedClientId) {
+        return { valid: false, error: 'Google OAuth is not configured on this server (GOOGLE_CLIENT_ID missing)' };
+    }
+    if (payload.aud !== expectedClientId) {
         return { valid: false, error: `Audience mismatch. Expected: ${expectedClientId}, Received: ${payload.aud}` };
     }
 

@@ -169,13 +169,48 @@ class FortivexDB {
     // ==========================================
     // SECURE SESSION TOKEN MANAGEMENT
     // ==========================================
+    pruneExpiredSessions() {
+        const now = Date.now();
+        let pruned = 0;
+        for (const [token, sess] of Object.entries(this.sessions)) {
+            if (!sess || now > sess.expiresAt || !this.users[sess.userId]) {
+                delete this.sessions[token];
+                pruned++;
+            }
+        }
+        if (pruned > 0) {
+            this.saveSessions();
+        }
+        return pruned;
+    }
+
     createSession(userId) {
         if (!userId) return null;
+        const MAX_SESSIONS_PER_USER = 5;
+        const now = Date.now();
+
+        // Prune expired sessions and cap active sessions per user
+        const userSessions = [];
+        for (const [t, sess] of Object.entries(this.sessions)) {
+            if (!sess || now > sess.expiresAt) {
+                delete this.sessions[t];
+            } else if (sess.userId === userId) {
+                userSessions.push({ token: t, createdAt: sess.createdAt || 0 });
+            }
+        }
+        if (userSessions.length >= MAX_SESSIONS_PER_USER) {
+            userSessions.sort((a, b) => a.createdAt - b.createdAt);
+            const toRemove = userSessions.length - MAX_SESSIONS_PER_USER + 1;
+            for (let i = 0; i < toRemove; i++) {
+                delete this.sessions[userSessions[i].token];
+            }
+        }
+
         const token = 'fv_' + crypto.randomBytes(24).toString('hex');
         this.sessions[token] = {
             userId,
-            createdAt: Date.now(),
-            expiresAt: Date.now() + 30 * 86400000 // 30 days session
+            createdAt: now,
+            expiresAt: now + 30 * 86400000 // 30 days session
         };
         this.saveSessions();
         return token;
@@ -486,7 +521,13 @@ class FortivexDB {
 
         this.users[userId] = user;
         const sessionToken = this.createSession(userId);
-        user.sessionToken = sessionToken;
+        // Non-enumerable so JSON.stringify never leaks sessionToken in DB or API user objects
+        Object.defineProperty(user, 'sessionToken', {
+            value: sessionToken,
+            enumerable: false,
+            configurable: true,
+            writable: true
+        });
         this.saveUsers();
         return user;
     }
@@ -574,9 +615,13 @@ class FortivexDB {
                 user.displayName = clean;
             }
         }
-        if (!user.sessionToken) {
-            user.sessionToken = this.createSession(user.id);
-        }
+        const sessionToken = this.createSession(user.id);
+        Object.defineProperty(user, 'sessionToken', {
+            value: sessionToken,
+            enumerable: false,
+            configurable: true,
+            writable: true
+        });
         this.saveUsers();
         return user;
     }

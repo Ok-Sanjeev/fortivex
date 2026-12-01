@@ -29,6 +29,56 @@ const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const DIR = __dirname;
 
+if (!process.env.GOOGLE_CLIENT_ID) {
+    console.warn('[SECURITY WARNING] GOOGLE_CLIENT_ID is not set. All Google OAuth logins will be rejected (fail-closed).');
+}
+
+function extractBearerToken(req) {
+    if (!req || !req.headers) return null;
+    const authHeader = req.headers['authorization'];
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+        return authHeader.slice(7).trim() || null;
+    }
+    return null;
+}
+
+function authenticate(req) {
+    const token = extractBearerToken(req);
+    if (!token) return null;
+    return db.validateSessionToken(token);
+}
+
+function sanitizeUser(user, isOwner = false) {
+    if (!user) return null;
+    const clone = { ...user };
+    delete clone.sessionToken;
+    if (!isOwner) {
+        delete clone.email;
+        delete clone.social;
+    }
+    return clone;
+}
+
+function sanitizeProfile(profile, isOwner = false) {
+    if (!profile) return null;
+    const clone = { ...profile };
+    delete clone.sessionToken;
+    if (!isOwner) {
+        delete clone.email;
+        delete clone.social;
+    }
+    return clone;
+}
+
+// Prune expired sessions every 5 minutes
+setInterval(() => {
+    try {
+        db.pruneExpiredSessions();
+    } catch (e) {
+        console.error('Error pruning sessions:', e);
+    }
+}, 5 * 60 * 1000);
+
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -439,21 +489,27 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST' && reqPath === '/api/auth/guest') {
         parseJsonBody(req, (err, data) => {
             const user = db.createGuestUser();
-            sendJson(res, 200, { success: true, user });
+            const token = user.sessionToken;
+            sendJson(res, 200, { success: true, user: sanitizeUser(user, true), token });
         });
         return;
     }
 
     // 1b. Google Play Data Safety & Account Deletion Compliance
     if (req.method === 'POST' && reqPath === '/api/auth/delete-account') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            if (err || !data.userId) return sendJson(res, 400, { success: false, reason: 'Missing userId' });
+            if (err) return sendJson(res, 400, { success: false, reason: 'Invalid JSON body' });
+            if (data && data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot delete another user account' });
+            }
             for (let i = rankedQueue.length - 1; i >= 0; i--) {
-                if (rankedQueue[i].userId === data.userId) {
+                if (rankedQueue[i].userId === authUser.id) {
                     rankedQueue.splice(i, 1);
                 }
             }
-            const result = db.deleteUserAccount(data.userId);
+            const result = db.deleteUserAccount(authUser.id);
             sendJson(res, result.success ? 200 : 404, result);
         });
         return;
@@ -461,11 +517,17 @@ const server = http.createServer((req, res) => {
 
     // 2. Centralized Identity: Claim Custom Username
     if (req.method === 'POST' && reqPath === '/api/auth/custom-name') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            if (err || !data.userId || !data.username) {
-                return sendJson(res, 400, { success: false, reason: 'Missing userId or username' });
+            if (err || !data.username) {
+                return sendJson(res, 400, { success: false, reason: 'Missing username' });
             }
-            const result = db.claimCustomUsername(data.userId, data.username);
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot modify another user' });
+            }
+            const result = db.claimCustomUsername(authUser.id, data.username);
+            if (result.user) result.user = sanitizeUser(result.user, true);
             sendJson(res, result.success ? 200 : 400, result);
         });
         return;
@@ -473,21 +535,22 @@ const server = http.createServer((req, res) => {
 
     // 3. Genuine Google OAuth 2.0 Token Verification & Account Binding
     if (req.method === 'POST' && reqPath === '/api/auth/google') {
+        const authUser = authenticate(req);
         parseJsonBody(req, async (err, data) => {
-            const token = (data && (data.idToken || data.credential || data.token));
-            if (!token) {
+            const idToken = (data && (data.idToken || data.credential || data.token));
+            if (!idToken) {
                 return sendJson(res, 400, { success: false, reason: 'Missing Google ID token' });
             }
             try {
-                const verification = await verifyGoogleIdToken(token);
+                const verification = await verifyGoogleIdToken(idToken);
                 if (!verification.valid) {
                     return sendJson(res, 401, { success: false, reason: verification.error || 'Invalid Google token' });
                 }
 
                 const { googleId, email, name, avatar } = verification.user;
                 let user = db.getUserBySocial('google', googleId);
-                if (!user && data.userId) {
-                    user = db.bindSocialAccount(data.userId, 'google', googleId, email, name);
+                if (!user && authUser) {
+                    user = db.bindSocialAccount(authUser.id, 'google', googleId, email, name);
                 }
                 if (!user) {
                     user = db.createGuestUser();
@@ -499,12 +562,11 @@ const server = http.createServer((req, res) => {
                 }
 
                 const sessionToken = db.createSession(user.id);
-                user.sessionToken = sessionToken;
                 db.saveUsers();
 
                 return sendJson(res, 200, {
                     success: true,
-                    user,
+                    user: sanitizeUser(user, true),
                     token: sessionToken
                 });
             } catch (authErr) {
@@ -517,13 +579,7 @@ const server = http.createServer((req, res) => {
     // 3b. Centralized Logout & Session Revocation
     if (req.method === 'POST' && reqPath === '/api/auth/logout') {
         parseJsonBody(req, (err, data) => {
-            const authHeader = req.headers['authorization'];
-            let token = null;
-            if (authHeader && authHeader.startsWith('Bearer ')) {
-                token = authHeader.slice(7).trim();
-            } else if (data && data.token) {
-                token = data.token;
-            }
+            const token = extractBearerToken(req) || (data && data.token) || null;
             if (token) {
                 db.invalidateSessionToken(token);
             }
@@ -532,32 +588,16 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 3c. Centralized Identity: Social Login Mock / Endpoint
-    if (req.method === 'POST' && reqPath === '/api/auth/social') {
-        parseJsonBody(req, (err, data) => {
-            if (err || !data.provider || !data.providerId) {
-                return sendJson(res, 400, { success: false, reason: 'Missing provider credentials' });
-            }
-            const user = db.bindSocialAccount(
-                data.userId,
-                data.provider,
-                data.providerId,
-                data.email || `${data.provider}_${data.providerId.slice(0, 6)}@fortivex.io`,
-                data.name
-            );
-            sendJson(res, 200, { success: true, user });
-        });
-        return;
-    }
-
-    // 4. User Profile & Stats Bundle
+    // 4. User Profile & Stats Bundle (Public read-only, strips private fields for non-owners)
     if (req.method === 'GET' && reqPath === '/api/user/profile') {
-        const userId = parsedUrl.query.userId || parsedUrl.query.username;
+        const authUser = authenticate(req);
+        const userId = parsedUrl.query.userId || parsedUrl.query.username || (authUser ? authUser.id : null);
         const profile = db.getUserProfileData(userId);
         if (!profile) return sendJson(res, 404, { success: false, reason: 'User not found' });
+        const isOwner = !!(authUser && authUser.id === profile.id);
         sendJson(res, 200, {
             success: true,
-            profile,
+            profile: sanitizeProfile(profile, isOwner),
             user: {
                 id: profile.id,
                 username: profile.username,
@@ -574,62 +614,49 @@ const server = http.createServer((req, res) => {
 
     // 4b. Update Profile Avatar
     if (req.method === 'POST' && reqPath === '/api/user/update-avatar') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            if (err || !data.userId || !data.avatar) {
-                return sendJson(res, 400, { success: false, reason: 'Missing userId or avatar' });
+            if (err || !data.avatar) {
+                return sendJson(res, 400, { success: false, reason: 'Missing avatar' });
             }
-            const result = db.updateAvatar(data.userId, data.avatar);
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot modify another user' });
+            }
+            const result = db.updateAvatar(authUser.id, data.avatar);
+            if (result.user) result.user = sanitizeUser(result.user, true);
             sendJson(res, result.success ? 200 : 400, result);
         });
         return;
     }
 
-    // 4c. Paginated Match History
+    // 4c. Paginated Match History (Authenticated owner only)
     if (req.method === 'GET' && reqPath === '/api/user/matches') {
-        const userId = parsedUrl.query.userId || parsedUrl.query.username;
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
+        if ((parsedUrl.query.userId && parsedUrl.query.userId !== authUser.id) ||
+            (parsedUrl.query.username && parsedUrl.query.username.toLowerCase() !== authUser.username.toLowerCase())) {
+            return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot access another user match history' });
+        }
         const page = parseInt(parsedUrl.query.page || '1', 10);
         const limit = parseInt(parsedUrl.query.limit || '10', 10);
         const filter = parsedUrl.query.filter || 'all';
-        const history = db.getUserMatchHistory(userId, page, limit, filter);
+        const history = db.getUserMatchHistory(authUser.id, page, limit, filter);
         sendJson(res, 200, { success: true, ...history });
         return;
     }
 
-    // 4d. Rating Progression History Points
+    // 4d. Rating Progression History Points (Authenticated owner only)
     if (req.method === 'GET' && reqPath === '/api/user/rating-history') {
-        const userId = parsedUrl.query.userId || parsedUrl.query.username;
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
+        if ((parsedUrl.query.userId && parsedUrl.query.userId !== authUser.id) ||
+            (parsedUrl.query.username && parsedUrl.query.username.toLowerCase() !== authUser.username.toLowerCase())) {
+            return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot access another user rating history' });
+        }
         const period = parsedUrl.query.period || 'all'; // '7d', '30d', 'all'
-        const history = db.getRatingHistory(userId, period);
+        const history = db.getRatingHistory(authUser.id, period);
         sendJson(res, 200, { success: true, history });
-        return;
-    }
-
-    // 4e. Record Completed Match / Ranked Result
-    if (req.method === 'POST' && (reqPath === '/api/user/record-match' || reqPath === '/api/user/ranked-result')) {
-        parseJsonBody(req, (err, data) => {
-            if (err || !data.userId) {
-                return sendJson(res, 400, { success: false, reason: 'Missing userId' });
-            }
-            const result = db.recordCompletedMatch(data.userId, {
-                isWinner: data.isWinner !== undefined ? !!data.isWinner : !!data.isWin,
-                isDraw: !!data.isDraw,
-                isRanked: data.isRanked !== undefined ? !!data.isRanked : true,
-                isBot: data.isBot !== undefined ? !!data.isBot : true,
-                opponentName: data.opponentName || 'Opponent',
-                opponentRating: parseInt(data.opponentRating || '1200', 10),
-                opponentUserId: data.opponentUserId || null,
-                durationSec: parseInt(data.durationSec || '60', 10),
-                mode: data.mode || 'classic',
-                gameplayMode: data.gameplayMode || 'breaking',
-                breakCost: parseInt(data.breakCost || '5', 10),
-                wallsPlaced: parseInt(data.wallsPlaced || '0', 10),
-                wallsBroken: parseInt(data.wallsBroken || '0', 10),
-                moveCount: parseInt(data.moveCount || '0', 10),
-                replay: data.replay || null
-            });
-            if (!result) return sendJson(res, 404, { success: false, reason: 'User not found' });
-            sendJson(res, 200, { success: true, user: result.user, eloDelta: result.eloDelta, match: result.matchRecord });
-        });
         return;
     }
 
@@ -651,9 +678,14 @@ const server = http.createServer((req, res) => {
 
     // 4h. Update Profile (Avatar, Display Name, Country)
     if (req.method === 'POST' && reqPath === '/api/user/update-profile') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            if (err || !data.userId) return sendJson(res, 400, { success: false, reason: 'Missing userId' });
-            const user = db.getUser(data.userId);
+            if (err) return sendJson(res, 400, { success: false, reason: 'Invalid JSON body' });
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot modify another user' });
+            }
+            const user = db.getUser(authUser.id);
             if (!user) return sendJson(res, 404, { success: false, reason: 'User not found' });
             if (data.avatar) user.avatar = data.avatar;
             if (data.country) user.country = data.country;
@@ -664,7 +696,7 @@ const server = http.createServer((req, res) => {
                 }
             }
             db.saveUsers();
-            sendJson(res, 200, { success: true, user });
+            sendJson(res, 200, { success: true, user: sanitizeUser(user, true) });
         });
         return;
     }
@@ -757,12 +789,17 @@ const server = http.createServer((req, res) => {
 
     // 8. Ranked Matchmaking Queue (Supports Mode Selection)
     if (req.method === 'POST' && reqPath === '/api/matchmaking/join') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.clientId) return sendJson(res, 400, { error: 'Missing clientId' });
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot queue as another user' });
+            }
             const clientId = data.clientId;
-            const username = data.username || 'Player';
-            const userId = data.userId || null;
-            const rating = parseInt(data.rating || '1200', 10);
+            const username = authUser.username;
+            const userId = authUser.id;
+            const rating = authUser.rating;
             const mode = data.mode || 'classic';
             const gameplayMode = data.gameplayMode || 'normal';
             const breakCost = (gameplayMode === 'breaking') ? parseInt(data.breakCost || '5', 10) : 0;
@@ -845,14 +882,27 @@ const server = http.createServer((req, res) => {
 
     // Explicit User Choice to practice against clearly labeled AI bot
     if (req.method === 'POST' && reqPath === '/api/matchmaking/optin-bot') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.clientId) return sendJson(res, 400, { error: 'Missing clientId' });
-            const idx = rankedQueue.findIndex(q => q.clientId === data.clientId);
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden' });
+            }
+            const idx = rankedQueue.findIndex(q => q.clientId === data.clientId && q.userId === authUser.id);
             let item;
             if (idx !== -1) {
                 item = rankedQueue.splice(idx, 1)[0];
             } else {
-                item = data;
+                item = {
+                    clientId: data.clientId,
+                    userId: authUser.id,
+                    username: authUser.username,
+                    rating: authUser.rating,
+                    mode: data.mode || 'classic',
+                    gameplayMode: data.gameplayMode || 'normal',
+                    breakCost: data.breakCost || 0
+                };
             }
             const botProfile = db.getAiProfileForMatch(item.rating || 1200);
             const roomCode = 'FORT-R' + Math.floor(1000 + Math.random() * 9000);
@@ -899,11 +949,16 @@ const server = http.createServer((req, res) => {
     }
 
     if (req.method === 'POST' && reqPath === '/api/matchmaking/leave') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            const clientId = data.clientId;
+            const clientId = data && data.clientId;
+            for (let i = rankedQueue.length - 1; i >= 0; i--) {
+                if (rankedQueue[i].userId === authUser.id || (clientId && rankedQueue[i].clientId === clientId && rankedQueue[i].userId === authUser.id)) {
+                    rankedQueue.splice(i, 1);
+                }
+            }
             if (clientId) {
-                const idx = rankedQueue.findIndex(q => q.clientId === clientId);
-                if (idx !== -1) rankedQueue.splice(idx, 1);
                 matchedPairs.delete(clientId);
             }
             sendJson(res, 200, { success: true });
@@ -913,22 +968,26 @@ const server = http.createServer((req, res) => {
 
     // 9. Custom Room Creation (Supports Public/Private and Optional Password)
     if (req.method === 'POST' && reqPath === '/api/rooms/create') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.code) return sendJson(res, 400, { error: 'Missing room code' });
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden' });
+            }
             const code = data.code.toUpperCase();
-            const hostUser = data.userId ? db.getUser(data.userId) : null;
-            const hostRating = hostUser ? hostUser.rating : 1200;
+            const hostRating = authUser.rating;
 
             const room = createServerRoom({
                 code,
-                title: data.title || `${data.hostName || 'Host'}'s Arena`,
+                title: data.title || `${authUser.username}'s Arena`,
                 isPublic: data.isPublic !== false,
                 password: data.password || null,
-                hostName: data.hostName || 'Host',
-                hostUserId: data.userId || null,
+                hostName: authUser.username,
+                hostUserId: authUser.id,
                 hostRating,
                 settings: data.settings || {},
-                p1: data.hostName || 'Host',
+                p1: authUser.username,
                 isBotMatch: false
             });
             sendJson(res, 200, { success: true, room: serializeRoom(room) });
@@ -938,8 +997,13 @@ const server = http.createServer((req, res) => {
 
     // 10. Join Room (With Password Verification & Capacity Checks)
     if (req.method === 'POST' && reqPath === '/api/rooms/join') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.code) return sendJson(res, 400, { error: 'Missing room code' });
+            if (data.userId && data.userId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden' });
+            }
             const code = data.code.toUpperCase();
             const room = activeRooms.get(code);
 
@@ -958,21 +1022,21 @@ const server = http.createServer((req, res) => {
                 }
             }
 
-            const guestName = data.guestName || 'Player';
+            const guestName = authUser.username;
             let assignedRole = null;
 
             if (!room.p2) {
                 room.p2 = guestName;
-                room.playerUserIds[2] = data.userId || null;
+                room.playerUserIds[2] = authUser.id;
                 assignedRole = 2;
                 if (room.maxPlayers === 2) room.status = 'playing';
             } else if (room.maxPlayers === 4 && !room.p3) {
                 room.p3 = guestName;
-                room.playerUserIds[3] = data.userId || null;
+                room.playerUserIds[3] = authUser.id;
                 assignedRole = 3;
             } else if (room.maxPlayers === 4 && !room.p4) {
                 room.p4 = guestName;
-                room.playerUserIds[4] = data.userId || null;
+                room.playerUserIds[4] = authUser.id;
                 assignedRole = 4;
                 room.status = 'playing';
             } else {
@@ -994,6 +1058,8 @@ const server = http.createServer((req, res) => {
 
     // 11. Authoritative Move Submission (HTTP Fallback)
     if (req.method === 'POST' && reqPath === '/api/rooms/move') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.code || !data.move) return sendJson(res, 400, { error: 'Missing move data' });
             const code = data.code.toUpperCase();
