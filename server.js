@@ -79,7 +79,7 @@ setInterval(() => {
     } catch (e) {
         console.error('Error pruning sessions:', e);
     }
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -266,7 +266,7 @@ setInterval(() => {
             item.canOptInBot = true;
         }
     }
-}, 2000);
+}, 2000).unref();
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -412,7 +412,7 @@ setInterval(() => {
             }
         }
     }
-}, 1000);
+}, 1000).unref();
 
 function createServerRoom({
     code,
@@ -529,17 +529,15 @@ function restoreActiveRoomsFromPersistence() {
                 const r = persisted[code];
                 if (!r || (r.status !== 'playing' && r.status !== 'waiting')) continue;
 
-                const game = new BarricadeGame({
-                    gameMode: r.settings?.mode || 'classic',
-                    gameplayMode: r.settings?.gameplayMode || 'normal',
-                    breakCost: (r.settings?.gameplayMode === 'breaking') ? (r.settings?.breakCost || 5) : 0,
-                    initialWalls: r.settings?.walls || (r.settings?.mode === 'koth' ? 5 : 10),
-                    timeControl: { initialSec: r.settings?.timeSec || 180, incrementSec: 2 }
-                });
-
-                if (r.gameState) {
-                    game.deserialize(r.gameState);
-                }
+                const game = r.gameState
+                    ? BarricadeGame.deserialize(r.gameState)
+                    : new BarricadeGame({
+                        gameMode: r.settings?.mode || 'classic',
+                        gameplayMode: r.settings?.gameplayMode || 'normal',
+                        breakCost: (r.settings?.gameplayMode === 'breaking') ? (r.settings?.breakCost || 5) : 0,
+                        initialWalls: r.settings?.walls || (r.settings?.mode === 'koth' ? 5 : 10),
+                        timeControl: { initialSec: r.settings?.timeSec || 180, incrementSec: 2 }
+                    });
 
                 const restoredRoom = {
                     ...r,
@@ -1841,13 +1839,25 @@ function gracefulShutdown(signal) {
     }, 3000);
 }
 
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+if (require.main === module) {
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
-server.listen(PORT, HOST, () => {
-    console.log('====================================================');
-    console.log('🎮 FORTIVEX SERVER ACTIVE (WebSockets + Authoritative Engine)');
-    console.log(`📡 Listening on:   http://${HOST}:${PORT}`);
-    console.log(`🌐 Local URL:       http://localhost:${PORT}`);
-    console.log('====================================================');
-});
+    server.listen(PORT, HOST, () => {
+        console.log('====================================================');
+        console.log('🎮 FORTIVEX SERVER ACTIVE (WebSockets + Authoritative Engine)');
+        console.log(`📡 Listening on:   http://${HOST}:${PORT}`);
+        console.log(`🌐 Local URL:       http://localhost:${PORT}`);
+        console.log('====================================================');
+    });
+}
+
+module.exports = {
+    server,
+    wss,
+    activeRooms,
+    activeClients,
+    createServerRoom,
+    handlePlayerForfeit,
+    finalizeRoomMatch
+};
