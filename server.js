@@ -177,24 +177,64 @@ const roomSockets = new Map();    // roomCode -> Set of { ws, clientId, username
 const rankedQueue = [];           // Array of { clientId, userId, username, rating, mode, gameplayMode, breakCost, joinedAt, canOptInBot }
 const matchedPairs = new Map();   // clientId -> match payload
 
-// Simple In-Memory IP Rate Limiter
+// In-Memory IP Rate Limiter (Supports X-Forwarded-For only when TRUST_PROXY=1)
 const ipRequestCounts = new Map();
-function checkRateLimit(ip) {
+
+function getClientIp(req) {
+    if (process.env.TRUST_PROXY === '1' && req && req.headers && req.headers['x-forwarded-for']) {
+        const forwarded = String(req.headers['x-forwarded-for']).split(',')[0].trim();
+        if (forwarded) return forwarded;
+    }
+    return (req && req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+function checkRateLimit(ip, bucket = 'api', maxPerMin = 240) {
+    const key = `${bucket}:${ip}`;
     const now = Date.now();
-    let record = ipRequestCounts.get(ip);
+    let record = ipRequestCounts.get(key);
     if (!record || now - record.resetTime > 60000) {
         record = { count: 1, resetTime: now };
-        ipRequestCounts.set(ip, record);
+        ipRequestCounts.set(key, record);
         return true;
     }
     record.count++;
-    if (record.count > 240) { // 240 requests/min max
-        return false;
-    }
-    return true;
+    return record.count <= maxPerMin;
 }
 
-// Clean inactive sessions & flag bot opt-in eligibility after 15s wait
+// Input Validation & Sanitization Helpers
+const ALLOWED_AVATARS = new Set(['💎', '👑', '⚡', '🛡️', '⚔️', '🎯', '🦁', '🐺', '🐲', '🚀', '🕹️', '🌟', '🤖', '🔥', '🏰', '♟️']);
+const ALLOWED_COUNTRIES = new Set(['India', 'United States', 'United Kingdom', 'Canada', 'Germany', 'France', 'Japan', 'South Korea', 'Australia', 'Brazil', 'Spain', 'International']);
+
+function stripControlChars(str, maxLen = 120) {
+    if (typeof str !== 'string') return '';
+    return str.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, maxLen);
+}
+
+function clampInt(val, defaultVal, min, max) {
+    const n = parseInt(val, 10);
+    if (!Number.isFinite(n)) return defaultVal;
+    return Math.min(max, Math.max(min, n));
+}
+
+function sanitizeRoomSettings(raw = {}) {
+    const mode = raw && raw.mode === 'koth' ? 'koth' : 'classic';
+    const gameplayMode = raw && raw.gameplayMode === 'breaking' ? 'breaking' : 'normal';
+    const rawBreak = clampInt(raw && raw.breakCost, 5, 3, 7);
+    const breakCost = gameplayMode === 'breaking' ? ([3, 5, 7].includes(rawBreak) ? rawBreak : 5) : 0;
+    const defaultWalls = mode === 'koth' ? 5 : 10;
+    const walls = clampInt(raw && raw.walls, defaultWalls, 1, 20);
+    const timeSec = clampInt(raw && raw.timeSec, 180, 30, 1800);
+    return {
+        mode,
+        gameplayMode,
+        breakCost,
+        walls,
+        timeSec,
+        isRanked: !!(raw && raw.isRanked)
+    };
+}
+
+// Clean inactive sessions, rate-limit entries & flag bot opt-in eligibility
 setInterval(() => {
     const now = Date.now();
 
@@ -213,11 +253,14 @@ setInterval(() => {
         }
     }
 
-    // 3. Human-First Ranked Matchmaking:
-    // If a player has waited >= 15 seconds with no matching human opponent,
-    // flag canOptInBot = true so the client can present an EXPLICIT choice to the user:
-    // "Practice vs Fortivex AI (Ranked Practice Bot)" or "Keep Searching".
-    // DO NOT deceptively force a bot match!
+    // 3. Prune expired IP rate-limit records
+    for (const [key, record] of ipRequestCounts.entries()) {
+        if (now - record.resetTime > 60000) {
+            ipRequestCounts.delete(key);
+        }
+    }
+
+    // 4. Human-First Ranked Matchmaking:
     for (const item of rankedQueue) {
         if (now - item.joinedAt >= 15000) {
             item.canOptInBot = true;
@@ -583,13 +626,16 @@ function serializeRoom(room) {
 // ==========================================
 const server = http.createServer((req, res) => {
     res._req = req;
-    const clientIp = req.socket.remoteAddress || 'unknown';
+    const clientIp = getClientIp(req);
     const parsedUrl = url.parse(req.url, true);
     const reqPath = parsedUrl.pathname;
 
-    // Rate Limiting Protection
-    if (!checkRateLimit(clientIp)) {
+    // Rate Limiting Protection (stricter limit on auth endpoints)
+    if (!checkRateLimit(clientIp, 'api', 240)) {
         return sendJson(res, 429, { error: 'Rate limit exceeded. Please wait a moment.' });
+    }
+    if (reqPath.startsWith('/api/auth/') && !checkRateLimit(clientIp, 'auth', 20)) {
+        return sendJson(res, 429, { error: 'Too many authentication requests. Please wait a minute.' });
     }
 
     if (req.method === 'OPTIONS') {
@@ -748,6 +794,9 @@ const server = http.createServer((req, res) => {
             if (data.userId && data.userId !== authUser.id) {
                 return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot modify another user' });
             }
+            if (!ALLOWED_AVATARS.has(data.avatar)) {
+                return sendJson(res, 400, { success: false, reason: 'Invalid avatar selection' });
+            }
             const result = db.updateAvatar(authUser.id, data.avatar);
             if (result.user) result.user = sanitizeUser(result.user, true);
             sendJson(res, result.success ? 200 : 400, result);
@@ -763,9 +812,9 @@ const server = http.createServer((req, res) => {
             (parsedUrl.query.username && parsedUrl.query.username.toLowerCase() !== authUser.username.toLowerCase())) {
             return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot access another user match history' });
         }
-        const page = parseInt(parsedUrl.query.page || '1', 10);
-        const limit = parseInt(parsedUrl.query.limit || '10', 10);
-        const filter = parsedUrl.query.filter || 'all';
+        const page = clampInt(parsedUrl.query.page, 1, 1, 1000);
+        const limit = clampInt(parsedUrl.query.limit, 10, 1, 50);
+        const filter = ['all', 'ranked', 'casual', 'koth'].includes(parsedUrl.query.filter) ? parsedUrl.query.filter : 'all';
         const history = db.getUserMatchHistory(authUser.id, page, limit, filter);
         sendJson(res, 200, { success: true, ...history });
         return;
@@ -812,11 +861,25 @@ const server = http.createServer((req, res) => {
             }
             const user = db.getUser(authUser.id);
             if (!user) return sendJson(res, 404, { success: false, reason: 'User not found' });
-            if (data.avatar) user.avatar = data.avatar;
-            if (data.country) user.country = data.country;
-            if (data.displayName) {
-                const clean = String(data.displayName).trim().slice(0, 15);
-                if (clean.length >= 3 && !db.isUsernameTaken(clean, user.id)) {
+            if (data.avatar) {
+                if (!ALLOWED_AVATARS.has(data.avatar)) {
+                    return sendJson(res, 400, { success: false, reason: 'Invalid avatar selection' });
+                }
+                user.avatar = data.avatar;
+            }
+            if (data.country) {
+                const c = stripControlChars(String(data.country), 32);
+                if (!ALLOWED_COUNTRIES.has(c) && !/^[A-Z]{2}$/.test(c)) {
+                    return sendJson(res, 400, { success: false, reason: 'Invalid country value' });
+                }
+                user.country = c;
+            }
+            if (data.displayName !== undefined) {
+                const clean = stripControlChars(String(data.displayName), 15);
+                if (clean.length < 3 || !/^[a-zA-Z0-9 _-]+$/.test(clean)) {
+                    return sendJson(res, 400, { success: false, reason: 'Display name must be 3-15 alphanumeric characters' });
+                }
+                if (!db.isUsernameTaken(clean, user.id)) {
                     user.displayName = clean;
                 }
             }
@@ -833,22 +896,22 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 6. Platform Statistics (Clearly Separated Online Stats)
+    // 6. Platform Statistics (Real connected clients only — bots excluded)
     if (req.method === 'POST' && reqPath === '/api/heartbeat') {
         parseJsonBody(req, (err, data) => {
-            const clientId = data.clientId || clientIp;
+            const clientId = stripControlChars(String((data && data.clientId) || clientIp), 64) || clientIp;
             activeClients.set(clientId, {
                 lastSeen: Date.now(),
                 ip: clientIp,
-                username: data.username || 'Guest',
-                status: data.status || 'lobby',
-                roomCode: data.roomCode || null
+                username: stripControlChars(String((data && data.username) || 'Guest'), 24) || 'Guest',
+                status: ['lobby', 'game', 'queue'].includes(data && data.status) ? data.status : 'lobby',
+                roomCode: data && data.roomCode ? stripControlChars(String(data.roomCode), 20) : null
             });
             const inGameCount = Array.from(activeClients.values()).filter(c => c.status === 'game').length;
             const activeMatchesCount = Array.from(activeRooms.values()).filter(r => r.status === 'playing').length;
             const publicRoomsCount = Array.from(activeRooms.values()).filter(r => r.isPublic && r.status === 'waiting').length;
 
-            const totalOnline = activeClients.size + 100; // All 100 persistent profiles are counted as online players
+            const totalOnline = activeClients.size;
             sendJson(res, 200, {
                 success: true,
                 onlineCount: totalOnline,
@@ -866,7 +929,7 @@ const server = http.createServer((req, res) => {
         const inGameCount = Array.from(activeClients.values()).filter(c => c.status === 'game').length;
         const activeMatchesCount = Array.from(activeRooms.values()).filter(r => r.status === 'playing').length;
         const publicRoomsCount = Array.from(activeRooms.values()).filter(r => r.isPublic && r.status === 'waiting').length;
-        const totalOnline = activeClients.size + 100;
+        const totalOnline = activeClients.size;
 
         sendJson(res, 200, {
             onlineCount: totalOnline,
@@ -921,13 +984,15 @@ const server = http.createServer((req, res) => {
             if (data.userId && data.userId !== authUser.id) {
                 return sendJson(res, 403, { success: false, reason: 'Forbidden: cannot queue as another user' });
             }
-            const clientId = data.clientId;
+            const clientId = stripControlChars(String(data.clientId), 64);
+            if (!clientId) return sendJson(res, 400, { error: 'Invalid clientId' });
             const username = authUser.username;
             const userId = authUser.id;
             const rating = authUser.rating;
-            const mode = data.mode || 'classic';
-            const gameplayMode = data.gameplayMode || 'normal';
-            const breakCost = (gameplayMode === 'breaking') ? parseInt(data.breakCost || '5', 10) : 0;
+            const cleanSettings = sanitizeRoomSettings({ mode: data.mode, gameplayMode: data.gameplayMode, breakCost: data.breakCost });
+            const mode = cleanSettings.mode;
+            const gameplayMode = cleanSettings.gameplayMode;
+            const breakCost = cleanSettings.breakCost;
 
             // Clean previous entry
             const idx = rankedQueue.findIndex(q => q.clientId === clientId);
@@ -1103,16 +1168,18 @@ const server = http.createServer((req, res) => {
             // Always generate room code server-side; ignore any client-supplied code
             const code = generateRoomCode('FORT-');
             const hostRating = authUser.rating;
+            const cleanTitle = stripControlChars(String(data.title || ''), 40) || `${authUser.username}'s Arena`;
+            const cleanSettings = sanitizeRoomSettings(data.settings || {});
 
             const room = createServerRoom({
                 code,
-                title: data.title || `${authUser.username}'s Arena`,
+                title: cleanTitle,
                 isPublic: data.isPublic !== false,
-                password: data.password || null,
+                password: data.password ? String(data.password).slice(0, 64) : null,
                 hostName: authUser.username,
                 hostUserId: authUser.id,
                 hostRating,
-                settings: data.settings || {},
+                settings: cleanSettings,
                 p1: authUser.username,
                 isBotMatch: false
             });
@@ -1498,10 +1565,26 @@ function applyAuthoritativeMove(room, playerRole, move) {
 // ==========================================
 // WEBSOCKET SERVER IMPLEMENTATION
 // ==========================================
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
+const wsIpConnections = new Map();
+const MAX_WS_PER_IP = 20;
+const MAX_WS_MSGS_PER_SEC = 20;
 
 wss.on('connection', (ws, req) => {
+    const clientIp = getClientIp(req);
+    const currentIpCount = wsIpConnections.get(clientIp) || 0;
+    if (currentIpCount >= MAX_WS_PER_IP) {
+        try {
+            ws.close(1008, 'Too many connections from this IP');
+        } catch (e) {}
+        return;
+    }
+    wsIpConnections.set(clientIp, currentIpCount + 1);
+
     const headerToken = extractBearerToken(req);
+    let msgWindowStart = Date.now();
+    let msgCountInWindow = 0;
+
     let clientSession = {
         ws,
         clientId: null,
@@ -1513,6 +1596,21 @@ wss.on('connection', (ws, req) => {
     };
 
     ws.on('message', (messageRaw) => {
+        const now = Date.now();
+        if (now - msgWindowStart > 1000) {
+            msgWindowStart = now;
+            msgCountInWindow = 1;
+        } else {
+            msgCountInWindow++;
+            if (msgCountInWindow > MAX_WS_MSGS_PER_SEC) {
+                try {
+                    ws.send(JSON.stringify({ type: 'error', reason: 'Message rate limit exceeded' }));
+                    ws.close(1008, 'Rate limit exceeded');
+                } catch (e) {}
+                return;
+            }
+        }
+
         try {
             const data = JSON.parse(messageRaw);
 
@@ -1653,7 +1751,8 @@ wss.on('connection', (ws, req) => {
                     return;
                 }
 
-                const cleanText = String(data.text).slice(0, 120).trim();
+                const cleanText = stripControlChars(String(data.text), 120);
+                if (!cleanText) return;
                 broadcastToRoom(code, {
                     type: 'chat_broadcast',
                     sender: clientSession.username,
@@ -1673,6 +1772,10 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
+        const count = wsIpConnections.get(clientIp) || 0;
+        if (count <= 1) wsIpConnections.delete(clientIp);
+        else wsIpConnections.set(clientIp, count - 1);
+
         if (clientSession.roomCode) {
             const sockets = roomSockets.get(clientSession.roomCode);
             if (sockets) {
