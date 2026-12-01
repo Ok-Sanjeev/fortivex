@@ -42,14 +42,35 @@ function getFortivexWsUrl() {
     }
 }
 
-// Intercept fetch for seamless relative /api/ support in native Android environments
+// Intercept fetch for seamless relative /api/ support, Bearer token injection, and 401 handling
 if (typeof window !== 'undefined' && window.fetch) {
     const _nativeFetch = window.fetch.bind(window);
-    window.fetch = function(resource, init) {
-        if (typeof resource === 'string' && resource.startsWith('/api/')) {
+    window.fetch = function(resource, init = {}) {
+        const isApiCall = typeof resource === 'string' && resource.startsWith('/api/');
+        const rawPath = isApiCall ? resource.split('?')[0] : '';
+        if (isApiCall) {
             resource = getFortivexApiBase() + resource;
+            const token = localStorage.getItem('fortivex_session_token');
+            if (token) {
+                const headers = new Headers(init.headers || {});
+                if (!headers.has('Authorization')) {
+                    headers.set('Authorization', `Bearer ${token}`);
+                }
+                init = { ...init, headers };
+            }
         }
-        return _nativeFetch(resource, init);
+        return _nativeFetch(resource, init).then(res => {
+            if (isApiCall && res.status === 401 &&
+                rawPath !== '/api/auth/guest' &&
+                rawPath !== '/api/auth/google' &&
+                rawPath !== '/api/rooms/join') {
+                localStorage.removeItem('fortivex_session_token');
+                if (typeof window.fortivexHandleUnauthorized === 'function') {
+                    window.fortivexHandleUnauthorized();
+                }
+            }
+            return res;
+        });
     };
 }
 
@@ -106,25 +127,59 @@ class BarricadeUI {
         this.switchView('home');
     }
 
+    getSessionToken() {
+        return localStorage.getItem('fortivex_session_token') || null;
+    }
+
+    createGuestSession() {
+        if (this._creatingGuestSession) return this._creatingGuestSession;
+        this._creatingGuestSession = fetch('/api/auth/guest', { method: 'POST' })
+            .then(res => res.json())
+            .then(data => {
+                this._creatingGuestSession = null;
+                if (data.success && data.user) {
+                    this.userId = data.user.id;
+                    this.username = data.user.username;
+                    this.userRating = data.user.rating || 1200;
+                    this.userStreak = data.user.streak || 0;
+                    this.isSignedIn = !data.user.isGuest;
+                    if (data.token) {
+                        localStorage.setItem('fortivex_session_token', data.token);
+                    }
+                    localStorage.setItem('fortivex_user_id', this.userId);
+                    localStorage.setItem('fortivex_username', this.username);
+                    localStorage.setItem('fortivex_elo', this.userRating);
+                    localStorage.setItem('fortivex_signed_in', this.isSignedIn ? 'true' : 'false');
+                    this.render();
+                }
+            })
+            .catch(() => {
+                this._creatingGuestSession = null;
+            });
+        return this._creatingGuestSession;
+    }
+
     initUserAccount() {
         this.userId = localStorage.getItem('fortivex_user_id') || localStorage.getItem('barricade_user_id');
         let storedUser = localStorage.getItem('fortivex_username') || localStorage.getItem('barricade_username');
         let storedSignedIn = (localStorage.getItem('fortivex_signed_in') || localStorage.getItem('barricade_signed_in')) === 'true';
+        const sessionToken = this.getSessionToken();
 
-        // Default sequential username starts at noob10116
-        if (!this.userId || !storedUser || storedUser.startsWith('user_')) {
-            storedUser = 'noob10116';
-            this.userId = 'usr_10116_m0cvq4';
-            localStorage.setItem('fortivex_user_id', this.userId);
-            localStorage.setItem('fortivex_username', storedUser);
-            localStorage.setItem('fortivex_signed_in', 'false');
+        window.fortivexHandleUnauthorized = () => {
             this.isSignedIn = false;
+            localStorage.setItem('fortivex_signed_in', 'false');
+            this.createGuestSession();
+        };
+
+        if (!this.userId || !storedUser || storedUser.startsWith('user_') || !sessionToken) {
+            this.isSignedIn = false;
+            this.username = storedUser && !storedUser.startsWith('user_') ? storedUser : 'Guest';
         } else {
             this.isSignedIn = storedSignedIn;
+            this.username = storedUser;
             localStorage.setItem('fortivex_username', storedUser);
         }
 
-        this.username = storedUser;
         this.userRating = parseInt(localStorage.getItem('fortivex_elo') || localStorage.getItem('barricade_elo') || '1200', 10);
 
         // Individual streak tracked per user: defaults to 0 for users unless accumulated
@@ -138,6 +193,7 @@ class BarricadeUI {
 
         // Room and Online Multiplayer state
         this.activeRoomCode = null;
+        this.activeRoomPassword = null;
         this.myPlayerRole = 1; // 1 = Blue/Host, 2 = Red/Guest
         this.opponentName = null;
         this.opponentRating = 1200;
@@ -146,24 +202,10 @@ class BarricadeUI {
         this.ws = null;
 
         // Register or sync with centralized server
-        if (!this.userId) {
-            fetch('/api/auth/guest', { method: 'POST' })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success && data.user) {
-                        this.userId = data.user.id;
-                        this.username = data.user.username;
-                        this.userRating = data.user.rating || 1200;
-                        this.userStreak = data.user.streak || 0;
-                        localStorage.setItem('fortivex_user_id', this.userId);
-                        localStorage.setItem('fortivex_username', this.username);
-                        localStorage.setItem('fortivex_elo', this.userRating);
-                        this.render();
-                    }
-                })
-                .catch(() => {});
+        if (!this.userId || !sessionToken) {
+            this.createGuestSession();
         } else {
-            fetch(`/api/user/profile?userId=${this.userId}`)
+            fetch(`/api/user/profile?userId=${encodeURIComponent(this.userId)}`)
                 .then(res => res.json())
                 .then(data => {
                     if (data.success && data.user) {
@@ -174,6 +216,8 @@ class BarricadeUI {
                         localStorage.setItem('fortivex_username', this.username);
                         localStorage.setItem('fortivex_elo', this.userRating);
                         this.render();
+                    } else {
+                        this.createGuestSession();
                     }
                 })
                 .catch(() => {});
@@ -209,8 +253,7 @@ class BarricadeUI {
                     this.ws.send(JSON.stringify({
                         type: 'reconnect_room',
                         code: this.activeRoomCode,
-                        role: this.myPlayerRole,
-                        username: this.username,
+                        token: this.getSessionToken(),
                         clientId: this.clientId
                     }));
                 }
@@ -1296,9 +1339,6 @@ class BarricadeUI {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 clientId: this.clientId,
-                userId: this.userId,
-                username: this.username,
-                rating: this.userRating,
                 mode: modeConfig.mode || 'classic',
                 gameplayMode: modeConfig.gameplayMode || 'breaking',
                 breakCost: modeConfig.breakCost || 5
@@ -1361,9 +1401,6 @@ class BarricadeUI {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 clientId: this.clientId,
-                userId: this.userId,
-                username: this.username,
-                rating: this.userRating,
                 mode,
                 gameplayMode,
                 breakCost
@@ -1387,7 +1424,7 @@ class BarricadeUI {
         fetch('/api/auth/delete-account', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: this.userId })
+            body: JSON.stringify({})
         })
         .then(res => res.json())
         .then(data => {
@@ -1614,25 +1651,23 @@ class BarricadeUI {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                code: code,
                 title: title,
                 isPublic: isPublic,
                 password: password,
-                hostName: this.username,
-                userId: this.userId,
                 settings: { mode, gameplayMode, breakCost, timeSec, walls, hostColor }
             })
         })
         .then(res => res.json())
         .then(data => {
-            if (data.success) {
+            if (data.success && data.room) {
                 this.friendsSheet.classList.remove('open');
-                this.activeRoomCode = code;
-                this.myPlayerRole = (hostColor === 'blue') ? 1 : 2;
-                this.showRoomLobbyOverlay(code, { mode, gameplayMode, breakCost, timeSec, walls, hostColor });
+                this.activeRoomCode = data.room.code;
+                this.activeRoomPassword = password || null;
+                this.myPlayerRole = data.role || 1;
+                this.showRoomLobbyOverlay(data.room.code, { mode, gameplayMode, breakCost, timeSec, walls, hostColor });
                 this.fetchPublicRooms();
             } else {
-                this.showToast(data.error || 'Failed to create room');
+                this.showToast(data.error || data.reason || 'Failed to create room');
             }
         })
         .catch(() => {
@@ -1696,8 +1731,6 @@ class BarricadeUI {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 code: code,
-                guestName: this.username,
-                userId: this.userId,
                 password: password
             })
         })
@@ -1705,7 +1738,8 @@ class BarricadeUI {
         .then(data => {
             if (data.success) {
                 this.friendsSheet?.classList.remove('open');
-                this.activeRoomCode = code;
+                this.activeRoomCode = data.room ? data.room.code : code;
+                this.activeRoomPassword = password || null;
                 const room = data.room;
                 this.myPlayerRole = data.role || 2;
                 this.opponentName = room.hostName || 'Host';
@@ -1734,6 +1768,15 @@ class BarricadeUI {
     }
 
     startOnlineMovePolling() {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN && this.activeRoomCode) {
+            this.ws.send(JSON.stringify({
+                type: 'join_room',
+                code: this.activeRoomCode,
+                token: this.getSessionToken(),
+                clientId: this.clientId,
+                password: this.activeRoomPassword || undefined
+            }));
+        }
         if (this.roomPollInterval) clearInterval(this.roomPollInterval);
         this.roomPollInterval = setInterval(() => {
             if (this.playType !== 'online_pvp' || !this.activeRoomCode || this.game.winner) {
@@ -1788,23 +1831,21 @@ class BarricadeUI {
     broadcastLocalMove(move) {
         if (this.playType !== 'online_pvp' || !this.activeRoomCode) return;
 
-        // 1. Instant WebSocket broadcast
+        // 1. Instant WebSocket broadcast (server derives role from authenticated seat)
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
             this.ws.send(JSON.stringify({
                 type: 'make_move',
                 code: this.activeRoomCode,
-                player: this.myPlayerRole,
                 move: move
             }));
         }
 
-        // 2. HTTP POST fallback guarantee
+        // 2. HTTP POST fallback guarantee (server derives role from authenticated seat)
         fetch('/api/rooms/move', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 code: this.activeRoomCode,
-                player: this.myPlayerRole,
                 move: move
             })
         }).catch(() => {});
@@ -1915,7 +1956,7 @@ class BarricadeUI {
         fetch('/api/auth/custom-name', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: this.userId, username: rawName })
+            body: JSON.stringify({ username: rawName })
         })
         .then(res => res.json())
         .then(data => {
@@ -2522,34 +2563,6 @@ class BarricadeUI {
 
             localStorage.setItem('fortivex_elo', this.userRating);
             localStorage.setItem(`fortivex_streak_${this.username}`, this.userStreak);
-
-            if (this.userId) {
-                const matchDuration = this.matchStartTime ? Math.floor((Date.now() - this.matchStartTime) / 1000) : 45;
-                const totalMoves = (this.game && this.game.moveHistory) ? this.game.moveHistory.length : 0;
-                fetch('/api/user/record-match', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        userId: this.userId,
-                        isWinner: isWin,
-                        isRanked: this.isRanked,
-                        isBot: this.playType === 'bot' || !this.activeRoomCode,
-                        opponentName: this.opponentName || 'Opponent',
-                        opponentRating: this.opponentRating || 1200,
-                        durationSec: matchDuration,
-                        mode: this.game?.mode || 'classic',
-                        gameplayMode: this.game?.gameplayMode || 'breaking',
-                        breakCost: this.game?.breakCost || 5,
-                        wallsPlaced: this.game?.wallsPlacedCount || 0,
-                        wallsBroken: this.game?.wallsBrokenCount || 0,
-                        moveCount: totalMoves,
-                        replay: this.game ? {
-                            initialState: this.initialGameState,
-                            moves: this.game.moveHistory || []
-                        } : null
-                    })
-                }).catch(() => {});
-            }
         }
 
         // Open Game Over Sheet
@@ -3842,7 +3855,6 @@ class BarricadeUI {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                userId: this.userId,
                 displayName: newName,
                 avatar: this.selectedAvatar,
                 country: selectedCountry
@@ -3912,45 +3924,11 @@ class BarricadeUI {
     }
 
     handleSocialLogin(provider) {
-        if (!this.userId) {
+        if (!this.getSessionToken()) {
             this.showToast('Connecting account...');
             return;
         }
-        const mockProviderId = `${provider.toLowerCase()}_${Math.random().toString(36).substr(2, 9)}`;
-        const mockEmail = `${this.username.toLowerCase()}@${provider.toLowerCase()}.com`;
-
-        fetch('/api/auth/social', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                userId: this.userId,
-                provider: provider.toLowerCase(),
-                providerId: mockProviderId,
-                email: mockEmail,
-                name: this.username
-            })
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success && data.user) {
-                this.isSignedIn = true;
-                this.userAccountType = provider;
-                localStorage.setItem('fortivex_signed_in', 'true');
-                this.signInSheet?.classList.remove('open');
-                this.editProfileSheet?.classList.remove('open');
-                this.showToast(`Successfully linked ${provider} account!`);
-                sounds.playVictory();
-                this.render();
-                if (this.currentView === 'profile') {
-                    this.openProfileScreen();
-                }
-            } else {
-                this.showToast('Social login failed. Try again.');
-            }
-        })
-        .catch(() => {
-            this.showToast('Connected to network');
-        });
+        this.showToast(`Please use verified ${provider} Sign-In to link your account.`);
     }
 }
 
