@@ -17,9 +17,11 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
+const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const BarricadeGame = require('./game.js');
+const BarricadeAI = require('./ai.js');
 const db = require('./db.js');
 const { AI_PROFILES, getAiProfileForRating } = require('./ai_profiles.js');
 const { FORTIVEX_RANKS, getRankBadgeSvg, getRankForRating } = require('./ranks.js');
@@ -223,34 +225,148 @@ setInterval(() => {
     }
 }, 2000);
 
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(prefix = 'FORT-') {
+    let code = '';
+    do {
+        let suffix = '';
+        for (let i = 0; i < 6; i++) {
+            suffix += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
+        }
+        code = prefix + suffix;
+    } while (activeRooms.has(code));
+    return code;
+}
+
+function hashRoomPassword(password) {
+    if (!password) return null;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(String(password), salt, 32).toString('hex');
+    return `${salt}:${derived}`;
+}
+
+function verifyRoomPassword(password, storedHash) {
+    if (!storedHash) return true;
+    if (!password || typeof password !== 'string') return false;
+    const parts = String(storedHash).split(':');
+    if (parts.length !== 2) return false;
+    const [salt, hashHex] = parts;
+    try {
+        const derived = crypto.scryptSync(password, salt, 32);
+        const storedBuf = Buffer.from(hashHex, 'hex');
+        if (derived.length !== storedBuf.length) return false;
+        return crypto.timingSafeEqual(derived, storedBuf);
+    } catch (e) {
+        return false;
+    }
+}
+
+function getSeatForUser(room, userId) {
+    if (!room || !userId || !room.playerUserIds) return null;
+    for (let p = 1; p <= room.maxPlayers; p++) {
+        if (room.playerUserIds[p] === userId) return p;
+    }
+    return null;
+}
+
+function getEffectiveTimers(room, now = Date.now()) {
+    const out = { ...(room.timers || {}) };
+    if (room.status === 'playing' && room.game && !room.game.winner && room.turnStartedAt) {
+        const turn = room.game.turn;
+        if (out[turn] !== undefined) {
+            const elapsedSec = Math.max(0, (now - room.turnStartedAt) / 1000);
+            out[turn] = Math.max(0, Math.round(out[turn] - elapsedSec));
+        }
+    }
+    return out;
+}
+
+function advanceTurnPastForfeited(room) {
+    if (!room || !room.game || !room.forfeitedRoles || room.forfeitedRoles.size === 0) return;
+    let guard = 0;
+    while (room.forfeitedRoles.has(room.game.turn) && guard < room.maxPlayers) {
+        room.game.turn = (room.game.turn % room.maxPlayers) + 1;
+        guard++;
+    }
+}
+
+/**
+ * Handles timeout or disconnect abandonment for both 2-player Classic/Breaking
+ * and 4-player King of the Hill (KOTH).
+ * In 4-player KOTH: forfeited player is eliminated and their turns are skipped;
+ * when only 1 active player remains, that player wins immediately.
+ */
+function handlePlayerForfeit(room, forfeitedRole, reason) {
+    if (!room || room.status === 'finished' || !room.game || room.game.winner) return;
+
+    if (!room.forfeitedRoles) room.forfeitedRoles = new Set();
+    room.forfeitedRoles.add(forfeitedRole);
+    if (room.disconnectGraces) {
+        delete room.disconnectGraces[forfeitedRole];
+    }
+
+    const activeRoles = [];
+    for (let p = 1; p <= room.maxPlayers; p++) {
+        if (!room.forfeitedRoles.has(p)) {
+            activeRoles.push(p);
+        }
+    }
+
+    if (activeRoles.length <= 1) {
+        const winnerRole = activeRoles.length === 1 ? activeRoles[0] : (forfeitedRole === 1 ? 2 : 1);
+        finalizeRoomMatch(room, winnerRole, reason);
+        return;
+    }
+
+    // Multiple players remain (e.g. 4-player KOTH): skip forfeited player's turns
+    if (room.game.turn === forfeitedRole) {
+        room.game.turn = (room.game.turn % room.maxPlayers) + 1;
+        advanceTurnPastForfeited(room);
+        room.turnStartedAt = Date.now();
+    }
+    room.lastUpdate = Date.now();
+
+    broadcastToRoom(room.code, {
+        type: 'player_forfeited',
+        roomCode: room.code,
+        role: forfeitedRole,
+        nextTurn: room.game.turn,
+        timers: getEffectiveTimers(room),
+        reason
+    });
+}
+
 // ==========================================
-// SERVER-AUTHORITATIVE TURN CLOCKS & GRACE TIMER (1s LOOP)
+// SERVER-AUTHORITATIVE DEADLINE TURN CLOCKS & GRACE TIMER (1s LOOP)
 // ==========================================
 setInterval(() => {
     const now = Date.now();
     for (const [code, room] of activeRooms.entries()) {
         if (room.status !== 'playing' || !room.game || room.game.winner) continue;
 
-        // 1. Tick current player's clock
+        // 1. Deadline-based clock check for current turn
         const currentTurn = room.game.turn;
-        if (room.timers && room.timers[currentTurn] !== undefined) {
-            room.timers[currentTurn] = Math.max(0, room.timers[currentTurn] - 1);
+        if (room.timers && room.timers[currentTurn] !== undefined && room.turnStartedAt) {
+            const elapsedSec = (now - room.turnStartedAt) / 1000;
+            const remaining = room.timers[currentTurn] - elapsedSec;
 
-            // Timeout check
-            if (room.timers[currentTurn] <= 0) {
-                const loserRole = currentTurn;
-                const winnerRole = (loserRole === 1) ? 2 : 1;
-                finalizeRoomMatch(room, winnerRole, `Time out (Player ${loserRole} ran out of time)`);
+            if (remaining <= 0) {
+                room.timers[currentTurn] = 0;
+                handlePlayerForfeit(room, currentTurn, `Time out (Player ${currentTurn} ran out of time)`);
                 continue;
             }
         }
 
-        // 2. Disconnect Grace Period Check (45s grace period)
-        if (room.disconnectGrace && now >= room.disconnectGrace.expiresAt) {
-            const disconnectedRole = room.disconnectGrace.role;
-            const winnerRole = (disconnectedRole === 1) ? 2 : 1;
-            finalizeRoomMatch(room, winnerRole, `Opponent disconnected (Abandonment timeout)`);
-            room.disconnectGrace = null;
+        // 2. Disconnect Grace Period Check (45s grace period per role)
+        if (room.disconnectGraces) {
+            for (const [roleStr, grace] of Object.entries(room.disconnectGraces)) {
+                if (grace && now >= grace.expiresAt) {
+                    const disconnectedRole = parseInt(roleStr, 10);
+                    handlePlayerForfeit(room, disconnectedRole, `Player ${disconnectedRole} disconnected (Abandonment timeout)`);
+                    if (room.status === 'finished') break;
+                }
+            }
         }
     }
 }, 1000);
@@ -269,6 +385,10 @@ function createServerRoom({
     isBotMatch = false,
     botProfile = null
 }) {
+    if (activeRooms.has(code)) {
+        throw new Error(`Room code collision: ${code}`);
+    }
+
     const mode = settings.mode || 'classic';
     const maxPlayers = mode === 'koth' ? 4 : 2;
     const initialTime = settings.timeSec || 180;
@@ -281,11 +401,12 @@ function createServerRoom({
         timeControl: { initialSec: initialTime, incrementSec: 2 }
     });
 
+    const now = Date.now();
     const room = {
         code,
         title: title || `${hostName}'s Arena`,
         isPublic: isPublic !== false,
-        password: password || null,
+        passwordHash: hashRoomPassword(password),
         hasPassword: !!password,
         hostName,
         hostUserId,
@@ -300,14 +421,16 @@ function createServerRoom({
         status: p2 ? 'playing' : 'waiting',
         game,
         moves: [],
-        createdAt: Date.now(),
-        lastUpdate: Date.now(),
+        createdAt: now,
+        lastUpdate: now,
+        turnStartedAt: p2 ? now : null,
         isRanked: !!settings.isRanked,
         isBotMatch,
         botProfile,
         spectators: 0,
         timers: { 1: initialTime, 2: initialTime, 3: initialTime, 4: initialTime },
-        disconnectGrace: null
+        forfeitedRoles: new Set(),
+        disconnectGraces: {}
     };
 
     activeRooms.set(code, room);
@@ -327,8 +450,7 @@ function serializeRoomForPersistence(room) {
         code: room.code,
         title: room.title,
         isPublic: room.isPublic,
-        password: room.password,
-        hasPassword: !!room.password,
+        hasPassword: !!room.hasPassword,
         hostName: room.hostName,
         hostUserId: room.hostUserId,
         hostRating: room.hostRating,
@@ -343,11 +465,13 @@ function serializeRoomForPersistence(room) {
         moves: room.moves,
         createdAt: room.createdAt,
         lastUpdate: room.lastUpdate,
+        turnStartedAt: room.turnStartedAt,
         isRanked: room.isRanked,
         isBotMatch: room.isBotMatch,
         botProfile: room.botProfile,
         spectators: room.spectators || 0,
         timers: room.timers,
+        forfeitedRoles: room.forfeitedRoles ? Array.from(room.forfeitedRoles) : [],
         gameState: room.game ? room.game.serialize() : null
     };
 }
@@ -377,7 +501,8 @@ function restoreActiveRoomsFromPersistence() {
                 const restoredRoom = {
                     ...r,
                     game,
-                    disconnectGrace: null
+                    forfeitedRoles: new Set(Array.isArray(r.forfeitedRoles) ? r.forfeitedRoles : []),
+                    disconnectGraces: {}
                 };
 
                 activeRooms.set(code, restoredRoom);
@@ -438,7 +563,7 @@ function serializeRoom(room) {
         code: room.code,
         title: room.title,
         isPublic: room.isPublic,
-        hasPassword: !!room.password,
+        hasPassword: !!room.hasPassword,
         hostName: room.hostName,
         hostRating: room.hostRating,
         settings: room.settings,
@@ -775,7 +900,7 @@ const server = http.createServer((req, res) => {
                     breakCost: r.settings.breakCost || 5,
                     walls: r.settings.walls || 10,
                     timeSec: r.settings.timeSec || 180,
-                    hasPassword: !!r.password,
+                    hasPassword: !!r.hasPassword,
                     currentPlayers: (r.p1 ? 1 : 0) + (r.p2 ? 1 : 0) + (r.p3 ? 1 : 0) + (r.p4 ? 1 : 0),
                     maxPlayers: r.maxPlayers,
                     status: r.status,
@@ -812,7 +937,7 @@ const server = http.createServer((req, res) => {
             const matchIdx = rankedQueue.findIndex(q => q.mode === mode && q.gameplayMode === gameplayMode);
             if (matchIdx !== -1) {
                 const opp = rankedQueue.splice(matchIdx, 1)[0];
-                const roomCode = 'FORT-R' + Math.floor(1000 + Math.random() * 9000);
+                const roomCode = generateRoomCode('FORT-R');
 
                 const room = createServerRoom({
                     code: roomCode,
@@ -905,7 +1030,7 @@ const server = http.createServer((req, res) => {
                 };
             }
             const botProfile = db.getAiProfileForMatch(item.rating || 1200);
-            const roomCode = 'FORT-R' + Math.floor(1000 + Math.random() * 9000);
+            const roomCode = generateRoomCode('FORT-R');
             const room = createServerRoom({
                 code: roomCode,
                 title: `Practice Match: ${item.username} vs [AI] ${botProfile.username}`,
@@ -966,16 +1091,17 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 9. Custom Room Creation (Supports Public/Private and Optional Password)
+    // 9. Custom Room Creation (Server-generated code, scrypt-hashed password)
     if (req.method === 'POST' && reqPath === '/api/rooms/create') {
         const authUser = authenticate(req);
         if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
-            if (err || !data.code) return sendJson(res, 400, { error: 'Missing room code' });
+            if (err) return sendJson(res, 400, { error: 'Invalid JSON body' });
             if (data.userId && data.userId !== authUser.id) {
                 return sendJson(res, 403, { success: false, reason: 'Forbidden' });
             }
-            const code = data.code.toUpperCase();
+            // Always generate room code server-side; ignore any client-supplied code
+            const code = generateRoomCode('FORT-');
             const hostRating = authUser.rating;
 
             const room = createServerRoom({
@@ -990,12 +1116,12 @@ const server = http.createServer((req, res) => {
                 p1: authUser.username,
                 isBotMatch: false
             });
-            sendJson(res, 200, { success: true, room: serializeRoom(room) });
+            sendJson(res, 200, { success: true, room: serializeRoom(room), role: 1 });
         });
         return;
     }
 
-    // 10. Join Room (With Password Verification & Capacity Checks)
+    // 10. Join Room (With scrypt Password Verification & Server Seat Assignment)
     if (req.method === 'POST' && reqPath === '/api/rooms/join') {
         const authUser = authenticate(req);
         if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
@@ -1004,20 +1130,26 @@ const server = http.createServer((req, res) => {
             if (data.userId && data.userId !== authUser.id) {
                 return sendJson(res, 403, { success: false, reason: 'Forbidden' });
             }
-            const code = data.code.toUpperCase();
+            const code = String(data.code).toUpperCase();
             const room = activeRooms.get(code);
 
             if (!room) {
                 return sendJson(res, 404, { success: false, reason: 'Room code not found or expired' });
             }
 
+            // Idempotent re-join if already seated in this room
+            const existingSeat = getSeatForUser(room, authUser.id);
+            if (existingSeat) {
+                return sendJson(res, 200, { success: true, room: serializeRoom(room), role: existingSeat });
+            }
+
             if (room.status !== 'waiting') {
                 return sendJson(res, 403, { success: false, reason: 'Match is already in progress' });
             }
 
-            // Password check
-            if (room.password) {
-                if (!data.password || data.password !== room.password) {
+            // Password check (scrypt + timingSafeEqual)
+            if (room.hasPassword) {
+                if (!verifyRoomPassword(data.password, room.passwordHash)) {
                     return sendJson(res, 401, { success: false, reason: 'Incorrect room password' });
                 }
             }
@@ -1029,7 +1161,10 @@ const server = http.createServer((req, res) => {
                 room.p2 = guestName;
                 room.playerUserIds[2] = authUser.id;
                 assignedRole = 2;
-                if (room.maxPlayers === 2) room.status = 'playing';
+                if (room.maxPlayers === 2) {
+                    room.status = 'playing';
+                    room.turnStartedAt = Date.now();
+                }
             } else if (room.maxPlayers === 4 && !room.p3) {
                 room.p3 = guestName;
                 room.playerUserIds[3] = authUser.id;
@@ -1039,11 +1174,14 @@ const server = http.createServer((req, res) => {
                 room.playerUserIds[4] = authUser.id;
                 assignedRole = 4;
                 room.status = 'playing';
+                room.turnStartedAt = Date.now();
             } else {
                 return sendJson(res, 403, { success: false, reason: 'Room is already full' });
             }
 
             room.lastUpdate = Date.now();
+            db.persistActiveRoom(code, serializeRoomForPersistence(room));
+
             broadcastToRoom(code, {
                 type: 'player_joined',
                 role: assignedRole,
@@ -1056,17 +1194,22 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 11. Authoritative Move Submission (HTTP Fallback)
+    // 11. Authoritative Move Submission (HTTP Fallback - derives role from seat table)
     if (req.method === 'POST' && reqPath === '/api/rooms/move') {
         const authUser = authenticate(req);
         if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
         parseJsonBody(req, (err, data) => {
             if (err || !data.code || !data.move) return sendJson(res, 400, { error: 'Missing move data' });
-            const code = data.code.toUpperCase();
+            const code = String(data.code).toUpperCase();
             const room = activeRooms.get(code);
             if (!room) return sendJson(res, 404, { success: false, reason: 'Room not found' });
 
-            const result = applyAuthoritativeMove(room, data.player, data.move);
+            const seatRole = getSeatForUser(room, authUser.id);
+            if (!seatRole) {
+                return sendJson(res, 403, { success: false, reason: 'Forbidden: you are not a seated player in this room' });
+            }
+
+            const result = applyAuthoritativeMove(room, seatRole, data.move);
             sendJson(res, result.success ? 200 : 400, result);
         });
         return;
@@ -1097,11 +1240,11 @@ const server = http.createServer((req, res) => {
         return;
     }
 
-    // 13. Spectator Active Rooms List
+    // 13. Spectator Active Rooms List (Public, non-passworded playing rooms only)
     if (req.method === 'GET' && reqPath === '/api/spectate/rooms') {
         const list = [];
         for (const [code, r] of activeRooms.entries()) {
-            if (r.status === 'playing') {
+            if (r.status === 'playing' && r.isPublic && !r.hasPassword) {
                 list.push({
                     code,
                     title: r.title,
@@ -1196,17 +1339,23 @@ function finalizeRoomMatch(room, winnerRole, winReason) {
         }
     }
 
-    // Save match and replay to persistent DB
+    // Save match and replay to persistent DB (record all maxPlayers seats)
+    const matchPlayers = [];
+    for (let p = 1; p <= room.maxPlayers; p++) {
+        matchPlayers.push({
+            role: p,
+            username: room[`p${p}`] || `Player ${p}`,
+            userId: room.playerUserIds ? room.playerUserIds[p] : null
+        });
+    }
+
     const savedMatch = db.saveMatch({
         roomCode: room.code,
         mode: room.settings.mode || 'classic',
         gameplayMode: room.settings.gameplayMode || 'breaking',
         breakCost: room.settings.breakCost || 5,
         isRanked: room.isRanked,
-        players: [
-            { role: 1, username: room.p1, userId: room.playerUserIds[1] },
-            { role: 2, username: room.p2, userId: room.playerUserIds[2] }
-        ],
+        players: matchPlayers,
         winner: winnerRole,
         winReason: winReason,
         moveCount: room.moves.length,
@@ -1242,9 +1391,26 @@ function finalizeRoomMatch(room, winnerRole, winReason) {
     return matchFinalResult;
 }
 
+function executeServerBotMove(room) {
+    if (!room || room.status !== 'playing' || !room.game || room.game.winner || room.game.turn !== 2) return;
+    try {
+        const difficulty = (room.botProfile && room.botProfile.difficulty) || 'medium';
+        const ai = new BarricadeAI(difficulty);
+        const botAction = ai.chooseMove(room.game, 2);
+        if (botAction) {
+            applyAuthoritativeMove(room, 2, botAction);
+        }
+    } catch (e) {
+        console.error('[Server AI] Error computing bot move:', e);
+    }
+}
+
 function applyAuthoritativeMove(room, playerRole, move) {
     if (room.game.winner) {
         return { success: false, reason: 'Match already finished' };
+    }
+    if (room.forfeitedRoles && room.forfeitedRoles.has(playerRole)) {
+        return { success: false, reason: 'Player has already forfeited this match' };
     }
     if (room.game.turn !== playerRole) {
         return { success: false, reason: `Not your turn (Current turn: P${room.game.turn})` };
@@ -1270,19 +1436,25 @@ function applyAuthoritativeMove(room, playerRole, move) {
         return { success: false, reason: result.reason || 'Illegal move' };
     }
 
-    // Turn clock increment (+2s for completing legal move)
+    const now = Date.now();
+    // Deadline-based turn clock: deduct elapsed time and add +2s increment
     if (room.timers && room.timers[playerRole] !== undefined) {
-        room.timers[playerRole] += 2;
+        const elapsedSec = room.turnStartedAt ? Math.max(0, (now - room.turnStartedAt) / 1000) : 0;
+        room.timers[playerRole] = Math.max(0, Math.round(room.timers[playerRole] - elapsedSec)) + 2;
     }
+
+    // Skip any forfeited players in 4-player KOTH
+    advanceTurnPastForfeited(room);
+    room.turnStartedAt = now;
 
     const moveRecord = {
         player: playerRole,
         move,
         index: room.moves.length,
-        timestamp: Date.now()
+        timestamp: now
     };
     room.moves.push(moveRecord);
-    room.lastUpdate = Date.now();
+    room.lastUpdate = now;
 
     // Check if match ended by goal reached
     let matchFinalResult = null;
@@ -1293,6 +1465,8 @@ function applyAuthoritativeMove(room, playerRole, move) {
         db.persistActiveRoom(room.code, serializeRoomForPersistence(room));
     }
 
+    const effectiveTimers = getEffectiveTimers(room, now);
+
     // Broadcast verified move to all room members over WebSockets
     broadcastToRoom(room.code, {
         type: 'move_broadcast',
@@ -1301,11 +1475,16 @@ function applyAuthoritativeMove(room, playerRole, move) {
         move,
         moveIndex: room.moves.length,
         turn: room.game.turn,
-        timers: room.timers,
+        timers: effectiveTimers,
         winner: room.game.winner,
         winReason: room.game.winReason,
         matchFinalResult
     });
+
+    // Server-side AI turn execution for bot matches (never trust client-submitted bot moves)
+    if (room.isBotMatch && !room.game.winner && room.game.turn === 2) {
+        setTimeout(() => executeServerBotMove(room), 400);
+    }
 
     return {
         success: true,
@@ -1322,9 +1501,11 @@ function applyAuthoritativeMove(room, playerRole, move) {
 const wss = new WebSocketServer({ server });
 
 wss.on('connection', (ws, req) => {
+    const headerToken = extractBearerToken(req);
     let clientSession = {
         ws,
         clientId: null,
+        userId: null,
         roomCode: null,
         role: null,
         username: 'Guest',
@@ -1335,7 +1516,7 @@ wss.on('connection', (ws, req) => {
         try {
             const data = JSON.parse(messageRaw);
 
-            // 1. Join Room channel
+            // 1. Join Room channel (Server assigns seat from authenticated token; ignores client role)
             if (data.type === 'join_room') {
                 const code = (data.code || '').toUpperCase();
                 const room = activeRooms.get(code);
@@ -1343,29 +1524,46 @@ wss.on('connection', (ws, req) => {
                     return ws.send(JSON.stringify({ type: 'error', reason: 'Room not found' }));
                 }
 
-                if (room.password && room.password !== data.password) {
-                    return ws.send(JSON.stringify({ type: 'error', reason: 'Incorrect room password' }));
+                const token = data.token || headerToken;
+                const authUser = token ? db.validateSessionToken(token) : null;
+                const seatRole = authUser ? getSeatForUser(room, authUser.id) : null;
+
+                // Private or passworded rooms cannot be joined as a spectator without seat/password
+                if (!seatRole) {
+                    if (room.hasPassword) {
+                        if (!verifyRoomPassword(data.password, room.passwordHash)) {
+                            return ws.send(JSON.stringify({ type: 'error', reason: 'Incorrect room password' }));
+                        }
+                    } else if (!room.isPublic) {
+                        return ws.send(JSON.stringify({ type: 'error', reason: 'Private room requires a valid seated player token' }));
+                    }
                 }
 
-                clientSession.clientId = data.clientId;
+                const isSpectator = !seatRole || !!data.isSpectator;
+                clientSession.clientId = data.clientId || null;
+                clientSession.userId = authUser ? authUser.id : null;
                 clientSession.roomCode = code;
-                clientSession.role = data.role;
-                clientSession.username = data.username || 'Player';
-                clientSession.isSpectator = !!data.isSpectator;
+                clientSession.role = isSpectator ? null : seatRole;
+                clientSession.username = authUser ? authUser.username : 'Spectator';
+                clientSession.isSpectator = isSpectator;
 
                 if (!roomSockets.has(code)) roomSockets.set(code, new Set());
                 roomSockets.get(code).add(clientSession);
 
                 if (clientSession.isSpectator) {
                     room.spectators = (room.spectators || 0) + 1;
+                } else if (room.disconnectGraces && room.disconnectGraces[seatRole]) {
+                    delete room.disconnectGraces[seatRole];
                 }
 
                 ws.send(JSON.stringify({
                     type: 'room_joined',
+                    role: clientSession.role,
+                    isSpectator: clientSession.isSpectator,
                     room: serializeRoom(room),
                     state: room.game.serialize(),
                     moves: room.moves,
-                    timers: room.timers
+                    timers: getEffectiveTimers(room)
                 }));
 
                 broadcastToRoom(code, {
@@ -1374,7 +1572,7 @@ wss.on('connection', (ws, req) => {
                 });
             }
 
-            // 1b. Reconnect to ongoing match after network interruption
+            // 1b. Reconnect to ongoing match (Requires valid token matching a seated player)
             else if (data.type === 'reconnect_room') {
                 const code = (data.code || '').toUpperCase();
                 const room = activeRooms.get(code);
@@ -1382,33 +1580,46 @@ wss.on('connection', (ws, req) => {
                     return ws.send(JSON.stringify({ type: 'reconnect_error', reason: 'Room expired or not found' }));
                 }
 
-                const role = parseInt(data.role, 10);
-                clientSession.clientId = data.clientId;
+                const token = data.token || headerToken;
+                const authUser = token ? db.validateSessionToken(token) : null;
+                if (!authUser) {
+                    return ws.send(JSON.stringify({ type: 'reconnect_error', reason: 'Authentication required to reconnect' }));
+                }
+
+                const seatRole = getSeatForUser(room, authUser.id);
+                if (!seatRole) {
+                    return ws.send(JSON.stringify({ type: 'reconnect_error', reason: 'You are not a seated player in this room' }));
+                }
+
+                clientSession.clientId = data.clientId || null;
+                clientSession.userId = authUser.id;
                 clientSession.roomCode = code;
-                clientSession.role = role;
-                clientSession.username = data.username || (role === 1 ? room.p1 : room.p2);
+                clientSession.role = seatRole;
+                clientSession.username = authUser.username;
+                clientSession.isSpectator = false;
 
                 if (!roomSockets.has(code)) roomSockets.set(code, new Set());
                 roomSockets.get(code).add(clientSession);
 
                 // Cancel disconnect grace if matching role reconnected!
-                if (room.disconnectGrace && room.disconnectGrace.role === role) {
-                    room.disconnectGrace = null;
+                if (room.disconnectGraces && room.disconnectGraces[seatRole]) {
+                    delete room.disconnectGraces[seatRole];
                 }
 
                 ws.send(JSON.stringify({
                     type: 'room_reconnected',
+                    role: seatRole,
                     room: serializeRoom(room),
                     state: room.game.serialize(),
                     moves: room.moves,
-                    timers: room.timers,
+                    timers: getEffectiveTimers(room),
                     turn: room.game.turn,
                     status: room.status
                 }));
 
                 broadcastToRoom(code, {
                     type: 'player_reconnected',
-                    role,
+                    role: seatRole,
                     username: clientSession.username
                 }, ws);
             }
@@ -1470,9 +1681,10 @@ wss.on('connection', (ws, req) => {
                 if (room) {
                     if (clientSession.isSpectator) {
                         room.spectators = Math.max(0, (room.spectators || 1) - 1);
-                    } else if (room.status === 'playing' && !room.game.winner && !room.isBotMatch) {
-                        // Start 45-second reconnect grace period
-                        room.disconnectGrace = {
+                    } else if (room.status === 'playing' && !room.game.winner && !room.isBotMatch && clientSession.role) {
+                        // Start 45-second reconnect grace period per role
+                        if (!room.disconnectGraces) room.disconnectGraces = {};
+                        room.disconnectGraces[clientSession.role] = {
                             role: clientSession.role,
                             username: clientSession.username,
                             expiresAt: Date.now() + 45000
