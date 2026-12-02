@@ -14,6 +14,16 @@
  * - Real Server Online & In-Game Counters via Heartbeat
  */
 
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 // ==========================================
 // UNIVERSAL API & WEBSOCKET ORIGIN RESOLVER
 // ==========================================
@@ -1232,16 +1242,17 @@ class BarricadeUI {
         `;
 
         const rowsHtml = filteredRooms.map(r => {
-            const hostDisplay = r.hostName || r.title || `anon-${r.code.slice(0, 5)}`;
-            const ratingDisplay = r.hostRating ? `${r.hostRating}` : '—';
-            const timeDisplay = formatTimeControl(r.timeSec);
+            const safeCode = escapeHtml(r.code);
+            const hostDisplay = escapeHtml(r.hostName || r.title || `anon-${String(r.code || '').slice(0, 5)}`);
+            const ratingDisplay = escapeHtml(r.hostRating ? `${r.hostRating}` : '—');
+            const timeDisplay = escapeHtml(formatTimeControl(r.timeSec));
             return `
-                <div class="casual-room-row" data-code="${r.code}">
+                <div class="casual-room-row" data-code="${safeCode}">
                     <div class="casual-col-player">${hostDisplay}</div>
                     <div class="casual-col-rating">${ratingDisplay}</div>
                     <div class="casual-col-time">${timeDisplay}</div>
                     <div class="casual-col-action">
-                        <button class="btn-join-room-orange" data-code="${r.code}" data-pwd="${r.hasPassword ? '1' : '0'}">Join</button>
+                        <button class="btn-join-room-orange" data-code="${safeCode}" data-pwd="${r.hasPassword ? '1' : '0'}">Join</button>
                     </div>
                 </div>
             `;
@@ -3020,7 +3031,7 @@ class BarricadeUI {
             const moveNum = this.game.moveLog.length;
             const colors = ['', 'var(--blue-pawn)', 'var(--red-pawn)', '#22c55e', '#f59e0b'];
             const color = colors[lastMove.turn] || 'var(--text-white)';
-            this.moveLogText.innerHTML = `<span style="color:var(--text-dim);">${moveNum}.</span> <span style="color:${color};">${lastMove.desc}</span>`;
+            this.moveLogText.innerHTML = `<span style="color:var(--text-dim);">${moveNum}.</span> <span style="color:${color};">${escapeHtml(lastMove.desc)}</span>`;
         }
     }
 
@@ -3238,16 +3249,16 @@ class BarricadeUI {
                     const deltaStr = m.eloDelta > 0 ? `+${m.eloDelta}` : `${m.eloDelta}`;
                     const dateStr = new Date(m.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' });
                     return `
-                        <div class="match-card-item-v3" data-match-id="${m.id}">
+                        <div class="match-card-item-v3" data-match-id="${escapeHtml(m.id)}">
                             <div class="match-card-v3-left">
                                 <div class="match-v3-pill ${pillClass}">${resLetter}</div>
                                 <div class="match-v3-info">
-                                    <div class="match-v3-title">${this.username} (${profile.rating}) vs ${m.opponent.username}</div>
-                                    <div class="match-v3-sub">${m.isRanked ? 'Ranked' : 'Casual'} · 3+0 · ${dateStr}</div>
+                                    <div class="match-v3-title">${escapeHtml(this.username)} (${escapeHtml(profile.rating)}) vs ${escapeHtml(m.opponent && m.opponent.username)}</div>
+                                    <div class="match-v3-sub">${m.isRanked ? 'Ranked' : 'Casual'} · 3+0 · ${escapeHtml(dateStr)}</div>
                                 </div>
                             </div>
                             <div class="match-v3-right">
-                                <span class="match-v3-delta ${deltaClass}">${deltaStr}</span>
+                                <span class="match-v3-delta ${deltaClass}">${escapeHtml(deltaStr)}</span>
                                 <span class="match-v3-chevron">›</span>
                             </div>
                         </div>
@@ -3488,12 +3499,12 @@ class BarricadeUI {
                     return `
                         <div class="leaderboard-row-item ${isMe ? 'current-user' : ''}">
                             <div class="lb-player-col">
-                                <span class="lb-rank-num ${rankClass}">#${p.rank}</span>
-                                <span class="lb-player-name">${p.displayName || p.username} ${isMe ? '(You)' : ''}</span>
+                                <span class="lb-rank-num ${rankClass}">#${escapeHtml(p.rank)}</span>
+                                <span class="lb-player-name">${escapeHtml(p.displayName || p.username)} ${isMe ? '(You)' : ''}</span>
                             </div>
                             <div class="lb-score-col">
                                 <span class="lb-tier-badge">${badgeSvg}</span>
-                                <span class="lb-rating-txt" style="color: ${rankInfo ? rankInfo.color : '#e2e8f0'}">${p.rating}</span>
+                                <span class="lb-rating-txt" style="color: ${rankInfo ? rankInfo.color : '#e2e8f0'}">${escapeHtml(p.rating)}</span>
                             </div>
                         </div>
                     `;
@@ -3527,11 +3538,11 @@ class BarricadeUI {
                 </div>
                 <div class="md-row-meta">
                     <span>Opponent</span>
-                    <span>${match.opponent.avatar || '🤖'} ${match.opponent.username} (${match.opponent.rating})</span>
+                    <span>${escapeHtml((match.opponent && match.opponent.avatar) || '🤖')} ${escapeHtml(match.opponent && match.opponent.username)} (${escapeHtml(match.opponent && match.opponent.rating)})</span>
                 </div>
                 <div class="md-row-meta">
                     <span>Mode</span>
-                    <span>${match.isRanked ? 'Ranked 1v1' : 'Casual 1v1'} · ${match.gameplayMode || 'Normal'}</span>
+                    <span>${match.isRanked ? 'Ranked 1v1' : 'Casual 1v1'} · ${escapeHtml(match.gameplayMode || 'Normal')}</span>
                 </div>
                 <div class="md-row-meta">
                     <span>Turns</span>
@@ -3644,7 +3655,7 @@ class BarricadeUI {
 
         const circles = coords.map((c, idx) => `
             <circle class="chart-data-dot" cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="#3b82f6" stroke="#131418" stroke-width="2"
-                data-rating="${c.point.rating}" data-delta="${c.point.delta || 0}" data-opp="${c.point.opponent || 'Ranked'}" data-time="${new Date(c.point.timestamp).toLocaleDateString()}" />
+                data-rating="${escapeHtml(c.point.rating)}" data-delta="${escapeHtml(c.point.delta || 0)}" data-opp="${escapeHtml(c.point.opponent || 'Ranked')}" data-time="${escapeHtml(new Date(c.point.timestamp).toLocaleDateString())}" />
         `).join('');
 
         svg.innerHTML = `
@@ -3669,7 +3680,7 @@ class BarricadeUI {
                 const time = dot.dataset.time;
                 const deltaStr = delta > 0 ? `+${delta}` : (delta < 0 ? `${delta}` : '0');
                 if (tooltip) {
-                    tooltip.innerHTML = `<strong>${rating} ELO</strong> (${deltaStr})<br><span style="color:#94a3b8;">vs ${opp} • ${time}</span>`;
+                    tooltip.innerHTML = `<strong>${escapeHtml(rating)} ELO</strong> (${escapeHtml(deltaStr)})<br><span style="color:#94a3b8;">vs ${escapeHtml(opp)} • ${escapeHtml(time)}</span>`;
                     tooltip.style.display = 'block';
                     const cx = parseFloat(dot.getAttribute('cx'));
                     const cy = parseFloat(dot.getAttribute('cy'));
@@ -3706,12 +3717,12 @@ class BarricadeUI {
             return `
                 <div class="rating-tx-item">
                     <div class="tx-opp-info">
-                        <span class="tx-opp-name">${pt.note ? pt.note : 'Ranked Match vs ' + (pt.opponent || 'Opponent')}</span>
-                        <span class="tx-opp-date">${dateStr}</span>
+                        <span class="tx-opp-name">${escapeHtml(pt.note ? pt.note : 'Ranked Match vs ' + (pt.opponent || 'Opponent'))}</span>
+                        <span class="tx-opp-date">${escapeHtml(dateStr)}</span>
                     </div>
                     <div class="tx-rating-col">
-                        <span class="tx-delta-badge ${deltaClass}">${deltaStr}</span>
-                        <span class="tx-curr-val">${pt.rating}</span>
+                        <span class="tx-delta-badge ${deltaClass}">${escapeHtml(deltaStr)}</span>
+                        <span class="tx-curr-val">${escapeHtml(pt.rating)}</span>
                     </div>
                 </div>
             `;
@@ -3753,17 +3764,17 @@ class BarricadeUI {
                         return `
                             <div class="match-card-item">
                                 <div class="match-card-left">
-                                    <span class="match-result-badge res-${m.result.toLowerCase()}">${m.result}</span>
+                                    <span class="match-result-badge res-${escapeHtml(String(m.result || '').toLowerCase())}">${escapeHtml(m.result)}</span>
                                     <div class="match-opponent-row">
-                                        <span>${m.opponent.avatar || '🤖'}</span>
-                                        <span>${m.opponent.username}</span>
-                                        <span style="font-size: 0.7rem; color: #f59e0b;">(${m.opponent.rating})</span>
+                                        <span>${escapeHtml((m.opponent && m.opponent.avatar) || '🤖')}</span>
+                                        <span>${escapeHtml(m.opponent && m.opponent.username)}</span>
+                                        <span style="font-size: 0.7rem; color: #f59e0b;">(${escapeHtml(m.opponent && m.opponent.rating)})</span>
                                     </div>
-                                    <div class="match-mode-sub">${modeStr} • ${Math.round(m.durationSec)}s • ${dateStr}</div>
+                                    <div class="match-mode-sub">${escapeHtml(modeStr)} • ${Math.round(m.durationSec)}s • ${escapeHtml(dateStr)}</div>
                                 </div>
                                 <div class="match-card-right">
-                                    <span class="match-elo-delta ${deltaClass}">${deltaStr}</span>
-                                    <button class="btn-watch-replay" data-match-id="${m.id}">▶ Watch Replay</button>
+                                    <span class="match-elo-delta ${deltaClass}">${escapeHtml(deltaStr)}</span>
+                                    <button class="btn-watch-replay" data-match-id="${escapeHtml(m.id)}">▶ Watch Replay</button>
                                 </div>
                             </div>
                         `;

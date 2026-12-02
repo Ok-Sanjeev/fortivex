@@ -10,28 +10,7 @@
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="styles.css?v=3.0.1">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='5' fill='%23f59e0b'/><path d='M6 6h12v4H6zm0 8h12v4H6z' fill='%23121214'/></svg>">
-    <script>
-        // Force purge old legacy cache and reset old user_XXXX handles
-        if ('caches' in window) {
-            caches.keys().then(names => {
-                names.forEach(name => caches.delete(name));
-            });
-        }
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then(regs => {
-                regs.forEach(r => r.unregister());
-            });
-        }
-        const oldHandle = localStorage.getItem('barricade_username') || localStorage.getItem('fortivex_username');
-        if (!oldHandle || oldHandle.startsWith('user_')) {
-            localStorage.removeItem('barricade_username');
-            localStorage.removeItem('fortivex_username');
-            localStorage.removeItem('barricade_user_id');
-            localStorage.removeItem('fortivex_user_id');
-            localStorage.removeItem('barricade_signed_in');
-            localStorage.removeItem('fortivex_signed_in');
-        }
-    </script>
+    <script src="bootstrap.js?v=3.0.1"></script>
 </head>
 <body>
 

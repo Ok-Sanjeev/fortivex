@@ -8,6 +8,7 @@ const CACHE_NAME = 'fortivex-cache-v3.0.0';
 const ASSETS = [
     './',
     './index.html',
+    './bootstrap.js',
     './styles.css',
     './game.js',
     './ui.js',
