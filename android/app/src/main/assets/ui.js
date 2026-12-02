@@ -741,23 +741,9 @@ class BarricadeUI {
 
         document.querySelectorAll('.btn-feat-bot').forEach(btn => {
             btn.addEventListener('click', () => {
-                const mode = btn.dataset.mode;
-                const gp = btn.dataset.gameplay;
-                if (mode === 'koth') {
-                    this.isRanked = false;
-                    this.playType = 'pve';
-                    this.myPlayerRole = 1;
-                    this.ai.setDifficulty('medium');
-                    this.startNewMatch({ mode: 'koth', gameplayMode: 'breaking', breakCost: 5, initialWalls: 5, timeSec: 180 });
-                    this.showToast('👑 King of the Hill: Race to capture center crown (4,4)!');
-                } else {
-                    this.isRanked = false;
-                    this.playType = 'pve';
-                    this.myPlayerRole = 1;
-                    this.ai.setDifficulty('medium');
-                    this.startNewMatch({ mode: 'classic', gameplayMode: gp, breakCost: gp === 'breaking' ? 5 : 0, initialWalls: 10, timeSec: 180 });
-                    this.showToast(gp === 'breaking' ? '💥 Barricade Breaking vs Computer' : 'Classic Normal vs Computer');
-                }
+                const mode = btn.dataset.mode || 'classic';
+                const gp = btn.dataset.gameplay || 'normal';
+                this.openBotSheet({ mode, gameplayMode: gp });
             });
         });
 
@@ -781,10 +767,6 @@ class BarricadeUI {
 
         document.getElementById('btn-refresh-public-rooms')?.addEventListener('click', () => {
             this.fetchPublicRooms();
-        });
-
-        document.getElementById('home-premium-banner')?.addEventListener('click', () => {
-            this.openMoreSheet();
         });
 
         // Mobile Bottom Navigation Bar (5 tabs)
@@ -1010,10 +992,7 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-cancel-room-lobby')?.addEventListener('click', () => {
-            if (this.roomPollInterval) clearInterval(this.roomPollInterval);
-            this.roomLobbyOverlay.style.display = 'none';
-            this.activeRoomCode = null;
-            this.showToast('Room lobby closed');
+            this.closeRoomLobby();
         });
 
         // Daily Complete Sheet Replay Button
@@ -1026,7 +1005,15 @@ class BarricadeUI {
         document.getElementById('btn-back-home')?.addEventListener('click', () => {
             this.isWatchMode = false;
             this.isAiThinking = false;
+            this.isPuzzleLocked = false;
             if (this.roomPollInterval) clearInterval(this.roomPollInterval);
+            if (this.activeRoomCode && this.playType !== 'online_pvp') {
+                fetch('/api/rooms/close', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: this.activeRoomCode })
+                }).catch(() => {});
+            }
             this.activeRoomCode = null;
             this.switchView('home');
         });
@@ -1282,16 +1269,20 @@ class BarricadeUI {
 
         const rowsHtml = filteredRooms.map(r => {
             const safeCode = escapeHtml(r.code);
+            const isOwnRoom = (r.hostName === this.username);
             const hostDisplay = escapeHtml(r.hostName || r.title || `anon-${String(r.code || '').slice(0, 5)}`);
             const ratingDisplay = escapeHtml(r.hostRating ? `${r.hostRating}` : '—');
             const timeDisplay = escapeHtml(formatTimeControl(r.timeSec));
+            const actionHtml = isOwnRoom
+                ? `<span style="font-size:0.72rem; color:#94a3b8; font-weight:700;">Your Room</span>`
+                : `<button class="btn-join-room-orange" data-code="${safeCode}" data-pwd="${r.hasPassword ? '1' : '0'}">Join</button>`;
             return `
                 <div class="casual-room-row" data-code="${safeCode}">
                     <div class="casual-col-player">${hostDisplay}</div>
                     <div class="casual-col-rating">${ratingDisplay}</div>
                     <div class="casual-col-time">${timeDisplay}</div>
                     <div class="casual-col-action">
-                        <button class="btn-join-room-orange" data-code="${safeCode}" data-pwd="${r.hasPassword ? '1' : '0'}">Join</button>
+                        ${actionHtml}
                     </div>
                 </div>
             `;
@@ -1941,6 +1932,7 @@ class BarricadeUI {
     }
 
     executeBreakWall(wallIndex) {
+        if (this.playType === 'puzzle' && (this.isPuzzleLocked || this.game.turn !== 1)) return;
         if (this.game.gameplayMode === 'normal') {
             this.showToast("Barricade breaking is disabled in Normal mode");
             sounds.playIllegal();
@@ -2182,6 +2174,7 @@ class BarricadeUI {
 
     handleBoardTouchStart(e) {
         if (this.isBreakMode) return;
+        if (this.playType === 'puzzle' && (this.isPuzzleLocked || this.game.turn !== 1)) return;
         if (!this.wallOrientation || this.game.winner || this.isAiThinking) return;
         if (this.playType === 'online_pvp' && this.game.turn !== this.myPlayerRole) return;
         const touch = e.touches[0];
@@ -2387,6 +2380,7 @@ class BarricadeUI {
     handleBoardClick(e) {
         if (this.game.winner || this.isAiThinking || this.isWatchMode) return;
         if (this.playType === 'pve' && this.game.turn !== 1) return;
+        if (this.playType === 'puzzle' && (this.isPuzzleLocked || this.game.turn !== 1)) return;
         if (this.playType === 'online_pvp' && this.game.turn !== this.myPlayerRole) {
             this.showToast("Waiting for opponent's turn...");
             return;
@@ -2525,8 +2519,46 @@ class BarricadeUI {
     }
 
     // ==========================================
-    // LOCAL PASS & PLAY SETUP
+    // VS COMPUTER & LOCAL PASS & PLAY SETUP
     // ==========================================
+    openBotSheet(preset = {}) {
+        if (preset.mode) {
+            document.querySelectorAll('.bot-mode-box').forEach(b => {
+                b.classList.toggle('selected', b.dataset.mode === preset.mode);
+            });
+            const defaultWalls = (preset.mode === 'koth') ? '5' : '10';
+            document.querySelectorAll('.bot-wall-pill').forEach(p => {
+                p.classList.toggle('selected', p.dataset.walls === defaultWalls);
+            });
+        }
+        if (preset.gameplayMode) {
+            document.querySelectorAll('.bot-gameplay-pill').forEach(p => {
+                p.classList.toggle('selected', p.dataset.gameplay === preset.gameplayMode);
+            });
+            const breakSec = document.getElementById('bot-break-cost-section');
+            if (breakSec) {
+                breakSec.style.display = (preset.gameplayMode === 'breaking') ? 'block' : 'none';
+            }
+        }
+        this.botSheet?.classList.add('open');
+    }
+
+    closeRoomLobby() {
+        if (this.roomPollInterval) clearInterval(this.roomPollInterval);
+        if (this.roomLobbyOverlay) this.roomLobbyOverlay.style.display = 'none';
+        const code = this.activeRoomCode;
+        this.activeRoomCode = null;
+        this.activeRoomPassword = null;
+        if (code) {
+            fetch('/api/rooms/close', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code })
+            }).then(() => this.fetchPublicRooms()).catch(() => {});
+        }
+        this.showToast('Room closed');
+    }
+
     openLocalGameSheet() {
         this.localGameSheet?.classList.add('open');
     }
@@ -2566,24 +2598,13 @@ class BarricadeUI {
         this.puzzleBar.style.display = 'flex';
         const titleEl = document.getElementById('puzzle-bar-title');
         const diffEl = document.getElementById('puzzle-bar-diff');
-        const descEl = document.getElementById('puzzle-bar-desc');
         if (titleEl) titleEl.textContent = `Puzzle ${this.dailyPuzzleIdx + 1}/3 · ${p.title}`;
         if (diffEl) diffEl.textContent = p.difficulty || 'Tactical';
-        if (descEl) descEl.textContent = p.desc || '';
-        if (this.puzzleSolutionText) {
-            if (this.showPuzzleSolutionActive) {
-                this.puzzleSolutionText.style.display = 'block';
-                this.puzzleSolutionText.textContent = `💡 Solution: ${p.explanation || this.formatPuzzleSolution(p.solution)}`;
-            } else {
-                this.puzzleSolutionText.style.display = 'none';
-                this.puzzleSolutionText.textContent = '';
-            }
-        }
     }
 
     formatPuzzleSolution(sol) {
         if (!sol) return '';
-        if (sol.type === 'move') return `Move pawn to (${sol.x}, ${sol.y}).`;
+        if (sol.type === 'move') return `Move Blue pawn to (${sol.x}, ${sol.y}).`;
         if (sol.type === 'wall') return `Place ${sol.orientation === 'H' ? 'Horizontal' : 'Vertical'} barricade at (${sol.gx}, ${sol.gy}).`;
         if (sol.type === 'break') return `Tap Break (-${this.game.breakCost || 5}) and smash the highlighted barricade.`;
         return '';
@@ -2593,13 +2614,14 @@ class BarricadeUI {
         if (this.playType !== 'puzzle' || !this.game.currentPuzzle) return;
         this.showPuzzleSolutionActive = true;
         sounds.playRotate();
-        this.updatePuzzleBar();
         this.render();
+        this.showToast(`👁️ ${this.formatPuzzleSolution(this.game.currentPuzzle.solution)}`);
     }
 
     resetCurrentPuzzle() {
         if (this.playType !== 'puzzle' || !this.game.currentPuzzle) return;
         this.showPuzzleSolutionActive = false;
+        this.isPuzzleLocked = false;
         this.isBreakMode = false;
         this.wallOrientation = null;
         this.game.loadPuzzle(this.game.currentPuzzle);
@@ -2634,6 +2656,7 @@ class BarricadeUI {
         this.playType = 'puzzle';
         this.isRanked = false;
         this.showPuzzleSolutionActive = false;
+        this.isPuzzleLocked = false;
         this.isBreakMode = false;
         this.wallOrientation = null;
         this.game.loadPuzzle(puzzle);
@@ -2645,6 +2668,7 @@ class BarricadeUI {
 
     verifyPuzzleMove(move) {
         if (!this.game.currentPuzzle) return;
+        this.isPuzzleLocked = true;
         const sol = this.game.currentPuzzle.solution;
         let isCorrect = false;
 
@@ -2674,6 +2698,7 @@ class BarricadeUI {
                     this.dailyPuzzleIdx++;
                     const nextPuzzle = this.dailyPuzzles[this.dailyPuzzleIdx];
                     this.showPuzzleSolutionActive = false;
+                    this.isPuzzleLocked = false;
                     this.game.loadPuzzle(nextPuzzle);
                     this.updatePuzzleBar();
                     this.render();
@@ -2682,6 +2707,7 @@ class BarricadeUI {
             } else {
                 this.showToast("🏆 All 3 Daily Puzzles Solved! Excellent tactical mastery!");
                 setTimeout(() => {
+                    this.isPuzzleLocked = false;
                     if (this.dailyCompleteSheet) this.dailyCompleteSheet.classList.add('open');
                 }, 1400);
             }
@@ -2689,7 +2715,8 @@ class BarricadeUI {
             this.showToast("Incorrect move. Try another approach!");
             this.vibrate([50, 50, 50]);
             setTimeout(() => {
-                this.game.undo();
+                this.game.loadPuzzle(this.game.currentPuzzle);
+                this.isPuzzleLocked = false;
                 this.render();
             }, 600);
         }
@@ -3004,7 +3031,8 @@ class BarricadeUI {
     renderBoard() {
         const humanRole = this.myPlayerRole || 1;
         const isMyTurn = (this.playType !== 'online_pvp' || this.game.turn === humanRole);
-        const validMoves = (this.isAiThinking || (this.playType === 'pve' && this.game.turn !== humanRole) || !isMyTurn || this.isBreakMode)
+        const puzzleBlocked = (this.playType === 'puzzle' && (this.isPuzzleLocked || this.game.turn !== 1));
+        const validMoves = (this.isAiThinking || (this.playType === 'pve' && this.game.turn !== humanRole) || !isMyTurn || puzzleBlocked || this.isBreakMode)
             ? [] 
             : this.game.getValidPawnMoves(this.game.turn);
 

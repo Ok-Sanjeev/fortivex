@@ -426,6 +426,22 @@ async function run() {
             assert.strictEqual(lb.raw.includes('sessionToken'), false);
         });
 
+        // 14. Host cannot join own room and can close waiting room via /api/rooms/close
+        await test('Host cannot join own room (403) and /api/rooms/close removes waiting room', async () => {
+            const createRes = await httpRequest(port, 'POST', '/api/rooms/create', {
+                isPublic: true,
+                settings: { mode: 'classic' }
+            }, { Authorization: `Bearer ${tokenA}` });
+            assert.strictEqual(createRes.status, 200);
+            const code = createRes.json.room.code;
+
+            const selfJoin = await httpRequest(port, 'POST', '/api/rooms/join', { code }, { Authorization: `Bearer ${tokenA}` });
+            assert.strictEqual(selfJoin.status, 403, 'Host must not be allowed to join own room');
+
+            const closeRes = await httpRequest(port, 'POST', '/api/rooms/close', { code }, { Authorization: `Bearer ${tokenA}` });
+            assert.strictEqual(closeRes.status, 200);
+            assert.strictEqual(activeRooms.has(code), false, 'Closed waiting room must be removed from activeRooms');
+        });
     } finally {
         await new Promise(resolve => server.close(resolve));
     }

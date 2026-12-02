@@ -866,16 +866,16 @@ BarricadeGame.PUZZLES = [
         difficulty: "Master",
         gameplayMode: "normal",
         isKoth: true,
-        desc: "King of the Hill: Red defends the center, but left a gap to the crown. Step onto (4,4) to win!",
-        explanation: "Move right onto the glowing center crown tile (4, 4) to claim victory.",
-        p1: { x: 3, y: 4 },
-        p2: { x: 5, y: 4 },
-        p1Walls: 1,
+        desc: "King of the Hill: Red sealed the direct horizontal lane! Execute a diagonal jump around Red onto (4, 4).",
+        explanation: "Jump diagonally past Red at (3, 4) onto the center crown (4, 4) since (2, 4) is blocked.",
+        p1: { x: 3, y: 5 },
+        p2: { x: 3, y: 4 },
+        p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
-            { gx: 3, gy: 3, orientation: 'H', player: 2 },
-            { gx: 3, gy: 4, orientation: 'H', player: 2 }
+            { gx: 2, gy: 3, orientation: 'H', player: 2 },
+            { gx: 2, gy: 3, orientation: 'V', player: 2 }
         ],
         solution: { type: 'move', x: 4, y: 4 }
     }

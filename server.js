@@ -247,11 +247,13 @@ setInterval(() => {
         }
     }
 
-    // 2. Clean stale rooms (15 min idle)
+    // 2. Clean stale rooms (waiting rooms expire after 2 min; playing rooms after 15 min)
     for (const [code, r] of activeRooms.entries()) {
-        if (now - r.lastUpdate > 15 * 60 * 1000) {
+        const maxIdleMs = (r.status === 'waiting') ? (2 * 60 * 1000) : (15 * 60 * 1000);
+        if (now - r.lastUpdate > maxIdleMs) {
             activeRooms.delete(code);
             roomSockets.delete(code);
+            db.removeActiveRoom(code);
         }
     }
 
@@ -1224,7 +1226,12 @@ const server = http.createServer((req, res) => {
                 return sendJson(res, 404, { success: false, reason: 'Room code not found or expired' });
             }
 
-            // Idempotent re-join if already seated in this room
+            // Host cannot join their own room
+            if (room.hostUserId === authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'You cannot join a room you created' });
+            }
+
+            // Idempotent re-join if already seated in this room (non-host)
             const existingSeat = getSeatForUser(room, authUser.id);
             if (existingSeat) {
                 return sendJson(res, 200, { success: true, room: serializeRoom(room), role: existingSeat });
@@ -1277,6 +1284,30 @@ const server = http.createServer((req, res) => {
             });
 
             sendJson(res, 200, { success: true, room: serializeRoom(room), role: assignedRole });
+        });
+        return;
+    }
+
+    // 10b. Close / Cancel Waiting Room (Host only)
+    if (req.method === 'POST' && reqPath === '/api/rooms/close') {
+        const authUser = authenticate(req);
+        if (!authUser) return sendJson(res, 401, { success: false, reason: 'Authentication required' });
+        parseJsonBody(req, (err, data) => {
+            if (err || !data.code) return sendJson(res, 400, { error: 'Missing room code' });
+            const code = String(data.code).toUpperCase();
+            const room = activeRooms.get(code);
+            if (!room) return sendJson(res, 200, { success: true, alreadyClosed: true });
+            if (room.hostUserId !== authUser.id) {
+                return sendJson(res, 403, { success: false, reason: 'Only the host can close this room' });
+            }
+            if (room.status !== 'waiting') {
+                return sendJson(res, 400, { success: false, reason: 'Cannot close an active match via cancel' });
+            }
+            broadcastToRoom(code, { type: 'room_closed', code, reason: 'Host closed the room' });
+            activeRooms.delete(code);
+            roomSockets.delete(code);
+            db.removeActiveRoom(code);
+            sendJson(res, 200, { success: true });
         });
         return;
     }
@@ -1831,6 +1862,12 @@ wss.on('connection', (ws, req) => {
                 if (room) {
                     if (clientSession.isSpectator) {
                         room.spectators = Math.max(0, (room.spectators || 1) - 1);
+                    } else if (room.status === 'waiting' && clientSession.userId === room.hostUserId) {
+                        // Host left while waiting -> close room immediately
+                        activeRooms.delete(clientSession.roomCode);
+                        roomSockets.delete(clientSession.roomCode);
+                        db.removeActiveRoom(clientSession.roomCode);
+                        return;
                     } else if (room.status === 'playing' && !room.game.winner && !room.isBotMatch && clientSession.role) {
                         // Start 45-second reconnect grace period per role
                         if (!room.disconnectGraces) room.disconnectGraces = {};
