@@ -4884,4 +4884,168 @@ input:checked + .slider-round:before {
     box-shadow: 0 0 0 3px #ef4444, 0 0 16px rgba(239, 68, 68, 0.9) !important;
 }
 
+/* ========================================================
+   RESPONSIVE LAYOUTS: MOBILE PHONE vs LAPTOP / DESKTOP
+   ======================================================== */
+
+/* Mobile Phone (< 768px): compact, fits any phone aspect ratio */
+@media (max-width: 767px) {
+    :root {
+        --app-max-width: 100%;
+    }
+
+    .board-grid-9x9 {
+        grid-template-columns: repeat(9, calc((min(92vw, 52dvh, 390px) - 16px - (8 * 6px)) / 9));
+        grid-template-rows: repeat(9, calc((min(92vw, 52dvh, 390px) - 16px - (8 * 6px)) / 9));
+    }
+}
+
+/* Laptop / Desktop (>= 768px): full-window dashboard & 2-column arena */
+@media (min-width: 768px) {
+    .app-screen {
+        max-width: 100%;
+        box-shadow: none;
+    }
+
+    .app-bottom-nav {
+        max-width: 100%;
+        justify-content: center;
+        gap: 48px;
+    }
+
+    /* Home Dashboard: 2-column grid + 3-column Featured Modes */
+    .home-screen-view {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        align-content: start;
+        gap: 18px 24px;
+        padding: 24px max(32px, calc((100vw - 1180px) / 2)) 96px max(32px, calc((100vw - 1180px) / 2));
+    }
+
+    .home-top-bar {
+        grid-column: 1 / -1;
+    }
+
+    .btn-play-ranked-primary {
+        grid-column: 1;
+    }
+
+    .home-quick-modes-grid {
+        grid-column: 1;
+    }
+
+    .home-presence-strip {
+        grid-column: 1;
+    }
+
+    .casual-games-container-card {
+        grid-column: 2;
+        grid-row: 2 / span 3;
+        display: flex;
+        flex-direction: column;
+        align-self: stretch;
+    }
+
+    .casual-rooms-list {
+        flex: 1;
+        max-height: none;
+    }
+
+    .featured-modes-section {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+    }
+
+    .featured-modes-section .front-section-header {
+        grid-column: 1 / -1;
+    }
+
+    /* In-Game Arena: Board on left, HUD + Controls on right */
+    .game-screen-view {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        grid-template-rows: auto auto auto 1fr;
+        gap: 12px 28px;
+        padding: 16px max(32px, calc((100vw - 1140px) / 2)) 24px max(32px, calc((100vw - 1140px) / 2));
+        align-items: start;
+    }
+
+    .game-top-nav {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        margin-bottom: 0;
+    }
+
+    .board-zone-wrapper {
+        grid-column: 1;
+        grid-row: 2 / span 3;
+        align-self: center;
+        margin: 0;
+    }
+
+    .board-grid-9x9 {
+        grid-template-columns: repeat(9, calc((min(72dvh, 520px) - 16px - (8 * 6px)) / 9));
+        grid-template-rows: repeat(9, calc((min(72dvh, 520px) - 16px - (8 * 6px)) / 9));
+    }
+
+    .players-match-header {
+        grid-column: 2;
+        grid-row: 2;
+        margin-bottom: 0;
+    }
+
+    .move-log-banner {
+        grid-column: 2;
+        grid-row: 3;
+        width: 100%;
+    }
+
+    .game-bottom-controls,
+    .puzzle-bar {
+        grid-column: 2;
+        grid-row: 4;
+        align-self: end;
+        width: 100%;
+    }
+
+    /* Profile Screen: Full-width centered container */
+    .profile-top-bar {
+        padding: 14px max(32px, calc((100vw - 1120px) / 2));
+    }
+
+    .profile-scroll-content {
+        max-width: 1120px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 24px 32px 96px 32px;
+    }
+
+    /* Modals / Sheets: Centered dialog cards instead of full-width bars */
+    .modal-bottom-sheet-overlay {
+        justify-content: center;
+        align-items: center;
+        padding: 24px;
+    }
+
+    .sheet-container-card {
+        width: 100%;
+        max-width: 540px;
+        max-height: 86dvh;
+        border-radius: 20px;
+        border: 1px solid #2e3036;
+        transform: translateY(16px) scale(0.98);
+    }
+
+    .modal-bottom-sheet-overlay.open .sheet-container-card {
+        transform: translateY(0) scale(1);
+    }
+
+    .sheet-handle-bar {
+        display: none;
+    }
+}
+
+
 
