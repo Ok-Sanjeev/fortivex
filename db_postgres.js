@@ -192,6 +192,26 @@ class FortivexPostgres {
         await this.pool.query('DELETE FROM fortivex_active_rooms WHERE code = $1;', [code]);
     }
 
+    async saveSession(token, session) {
+        if (!this.pool || !token || !session) return;
+        const query = `
+            INSERT INTO fortivex_sessions (token, user_id, created_at, expires_at)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (token) DO UPDATE SET expires_at = EXCLUDED.expires_at;
+        `;
+        await this.pool.query(query, [token, session.userId, session.createdAt, session.expiresAt]);
+    }
+
+    async deleteSession(token) {
+        if (!this.pool || !token) return;
+        await this.pool.query('DELETE FROM fortivex_sessions WHERE token = $1;', [token]);
+    }
+
+    async pruneExpiredSessions(now = Date.now()) {
+        if (!this.pool) return;
+        await this.pool.query('DELETE FROM fortivex_sessions WHERE expires_at < $1;', [now]);
+    }
+
     async deleteUser(userId) {
         if (!this.pool || !userId) return;
         await this.pool.query('DELETE FROM fortivex_users WHERE id = $1;', [userId]);

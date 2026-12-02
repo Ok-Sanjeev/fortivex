@@ -81,6 +81,15 @@ class FortivexDB {
         this.matches = safeReadJson(MATCHES_FILE, []);
         this.replays = safeReadJson(REPLAYS_FILE, {});
         this.sessions = safeReadJson(SESSIONS_FILE, {});
+        const sessionEntries = Object.entries(this.sessions || {});
+        const hasLegacySessions = sessionEntries.some(([, s]) =>
+            !s || typeof s !== 'object' || typeof s.createdAt !== 'number' || typeof s.expiresAt !== 'number' || typeof s.userId !== 'string'
+        );
+        if (hasLegacySessions) {
+            console.warn('[SECURITY] Detected legacy pre-hardening sessions in db/sessions.json. Clearing all sessions.');
+            this.sessions = {};
+            this.saveSessions();
+        }
         this.activeRooms = safeReadJson(ACTIVE_ROOMS_FILE, {});
         this.meta = safeReadJson(META_FILE, {
             nextUserId: 10101

@@ -87,3 +87,41 @@ This document details all 10 security and multiplayer integrity findings, the ch
 ## Intentionally Not Changed (Out of Scope)
 - **Full JSON-to-PostgreSQL runtime cutover:** `db_postgres.js` remains optional alongside `db.js` JSON persistence; migrating all synchronous `db.js` callers to async PostgreSQL queries was kept out of scope for this security hardening pass.
 - **Local Android `.aab`/`.apk` Gradle compilation:** Not executed locally because JDK 17 / Android SDK are not installed on this host (handled by `.github/workflows/android-release.yml`).
+
+---
+
+## Follow-up Hardening Pass
+
+### 1. Critical Remote Unauthenticated Crash (`WS_ERR_UNSUPPORTED_MESSAGE_LENGTH`)
+- **Bug & Root Cause:** `WebSocketServer` was configured with `maxPayload: 16 * 1024`, but individual `ws` sockets inside `wss.on('connection', ...)` had no `'error'` event listener. Sending any WebSocket frame larger than 16 KB caused `ws` to emit an unhandled `'error'` event (`WS_ERR_UNSUPPORTED_MESSAGE_LENGTH`), terminating the Node.js process.
+- **Fix (`server.js`):**
+  - Attached `ws.on('error', ...)` immediately in `wss.on('connection', ...)`, closing with `1009` on `WS_ERR_UNSUPPORTED_MESSAGE_LENGTH` and `ws.terminate()` on other socket errors.
+  - Guarded `wsIpConnections` decrement with `ipDecremented` so rejected connections over `MAX_WS_PER_IP` never decrement and accepted connections decrement at most once.
+  - Added `server.on('clientError', ...)` to respond `400 Bad Request` and destroy malformed HTTP sockets.
+  - Added process-level `uncaughtException` and `unhandledRejection` loggers near the end of `server.js`, and hardened `parseJsonBody` and `ws.on('message')` (rejecting binary frames with `1003` and non-object JSON payloads).
+- **New Tests (`tests/resilience.test.js`):**
+  - 1 MB WebSocket frame closes with `1009` and `/health` stays `200`.
+  - Non-JSON garbage, binary frames (`1003`), and 3000-level deeply nested JSON keep `/health` returning `200`.
+  - 25 simultaneous WS connections trigger the 20/IP cap, and closing them restores capacity.
+  - Malformed HTTP request over raw TCP returns `400 Bad Request` and `/health` stays `200`.
+
+### 2. Strict CSP (`script-src 'self'`) & XSS Hygiene
+- **Fixes:**
+  - Extracted the only inline `<script>` block in `index.html` into `bootstrap.js` (added to `STATIC_ALLOWLIST`, `sw.js`, and `sync:android`).
+  - Removed `'unsafe-inline'` from `script-src` in `server.js`; tightened CSP to `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss: https://fortivex.onrender.com wss://fortivex.onrender.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`.
+  - Added `escapeHtml()` in `ui.js` and escaped all 9 user/server-controlled `innerHTML` sites (`publicRoomsList`, `moveLogText`, `ovMatchesContainer`, `leaderboard`, `match-details-content`, chart `svg` dots, chart `tooltip`, `ratingTransactions`, and `profile-matches-container`).
+  - Synced `android/app/src/main/assets/` via `npm run sync:android`.
+- **New Test (`tests/csp.test.js`):** Verifies zero inline `<script>` code, zero `on*=` attributes, zero `javascript:` URLs, strict `script-src 'self'` without `'unsafe-inline'`, and `/bootstrap.js` serving.
+
+### 3. Test Coverage Expansion
+- **`tests/auth.test.js` (14/14 passing):** Added tests for seat-ownership change blocking `make_move`, spectator rejection on private/passworded rooms, account deletion invalidating all sessions (`401`), and `sessionToken` never appearing in API responses.
+- **`tests/load_benchmark.test.js`:** Updated to run against the real hardened `server.js` with `TRUST_PROXY=1`, 100 authenticated guest accounts, 50 rooms, 100 authenticated WebSockets, 200 authoritative moves, 30-client authenticated `reconnect_room` storm, and crash recovery verification; wired into `npm test` (and `npm run test:load`).
+
+### 4. Storage Parity & Deployment Safety
+- **`db_postgres.js`:** Added `saveSession`, `deleteSession`, and `pruneExpiredSessions` methods matching `fortivex_sessions`. **Known limitation:** `db.js` remains the synchronous primary store; `db_postgres.js` currently provides async write helpers (`saveUser`, `saveMatch`, `saveReplay`, `saveActiveRoom`, `saveSession`, etc.) and does not yet implement read-side hydration or per-user session cap enforcement in SQL.
+- **`db.js`:** Added startup detection for legacy pre-hardening sessions (missing `createdAt`, `expiresAt`, or `userId`), clearing `db/sessions.json` and logging once.
+- **`Dockerfile` & `docker-compose.yml`:** Confirmed `db/` is excluded via `.dockerignore`, configured `Dockerfile` to run as non-root `USER node` with `/app/db` owned by `node:node`, and set `user: "1000:1000"` in `docker-compose.yml`.
+
+### Intentionally Not Changed in Follow-up
+- **`style-src 'unsafe-inline'` in CSP:** Retained because `index.html` and `ui.js` use inline `style="..."` attributes for dynamic UI states; removing it would require refactoring all layout styles into CSS classes without changing UX.
+- **Full async PostgreSQL read/write migration:** Kept out of scope to avoid rewriting synchronous `db.js` callers; documented above as a known limitation.

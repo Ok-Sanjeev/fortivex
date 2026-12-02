@@ -4,6 +4,7 @@ services:
   fortivex:
     build: .
     container_name: fortivex-app
+    user: "1000:1000"
     restart: always
     ports:
       - "3000:3000"
