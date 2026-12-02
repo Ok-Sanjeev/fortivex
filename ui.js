@@ -772,6 +772,7 @@ class BarricadeUI {
         // Mobile Bottom Navigation Bar (5 tabs)
         document.querySelectorAll('#app-bottom-nav .nav-item').forEach(navBtn => {
             navBtn.addEventListener('click', () => {
+                document.querySelectorAll('.modal-bottom-sheet-overlay.open').forEach(s => s.classList.remove('open'));
                 document.querySelectorAll('#app-bottom-nav .nav-item').forEach(b => b.classList.remove('active'));
                 navBtn.classList.add('active');
                 const navKey = navBtn.dataset.nav;
@@ -823,7 +824,12 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-more-about')?.addEventListener('click', () => {
-            this.showToast('FORTIVEX v3.0 — The Ultimate Strategy Board Game');
+            document.getElementById('more-sheet')?.classList.remove('open');
+            document.getElementById('about-sheet')?.classList.add('open');
+        });
+
+        document.getElementById('btn-close-about')?.addEventListener('click', () => {
+            document.getElementById('about-sheet')?.classList.remove('open');
         });
 
         // Front Page Custom Rooms: Build & Join

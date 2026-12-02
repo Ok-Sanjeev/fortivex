@@ -1697,7 +1697,7 @@ html, body {
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    z-index: 1000;
+    z-index: 2000;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s ease;
