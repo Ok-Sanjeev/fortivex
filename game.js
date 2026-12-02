@@ -111,6 +111,9 @@ class BarricadeGame {
         }
         this.currentPuzzle = puzzle;
         this.gameMode = 'puzzle';
+        this.gameplayMode = puzzle.gameplayMode || 'normal';
+        this.breakCost = puzzle.breakCost || 5;
+        this.isKothPuzzle = !!puzzle.isKoth;
         this.numPlayers = 2;
         this.boardSize = 9;
         this.pawns[1] = { ...puzzle.p1 };
@@ -118,7 +121,7 @@ class BarricadeGame {
         this.playerWalls[1] = puzzle.p1Walls;
         this.playerWalls[2] = puzzle.p2Walls;
         this.turn = puzzle.turn;
-        this.walls = (puzzle.walls || []).map(w => ({ ...w, isBroken: false }));
+        this.walls = (puzzle.walls || []).map((w, i) => ({ ...w, id: i + 1, isBroken: false }));
         this.history = [];
         this.moveLog = [];
         this.winner = null;
@@ -240,8 +243,8 @@ class BarricadeGame {
     }
 
     isGoal(player, x, y) {
-        if (this.gameMode === 'koth') {
-            // King of the Hill: center crown tile (4, 4) is the goal for all 4 players!
+        if (this.gameMode === 'koth' || this.isKothPuzzle) {
+            // King of the Hill: center crown tile (4, 4) is the goal for all players!
             return x === 4 && y === 4;
         }
         if (player === 1) return y === 0;
@@ -615,79 +618,121 @@ class BarricadeGame {
 }
 
 
-// Comprehensive Suite of 15 Tournament Tactical Puzzles
+// Comprehensive Suite of 15 Tournament Tactical Puzzles (Classic, Breaking, & KOTH)
 BarricadeGame.PUZZLES = [
     {
-        title: "The Winning Jump",
-        desc: "Face-to-face with the opponent at the threshold. Jump over and capture the goal line!",
-        p1: { x: 4, y: 2 },
-        p2: { x: 4, y: 1 },
-        p1Walls: 2,
-        p2Walls: 1,
-        turn: 1,
-        walls: [
-            { gx: 2, gy: 1, orientation: 'V', player: 2 },
-            { gx: 5, gy: 1, orientation: 'V', player: 2 }
-        ],
-        solution: { type: 'move', x: 4, y: 0 }
-    },
-    {
-        title: "The Critical Detour",
-        desc: "Opponent is just 2 steps away from victory! Place a barricade to force a 5-step detour.",
-        p1: { x: 4, y: 4 },
-        p2: { x: 4, y: 6 },
-        p1Walls: 3,
+        title: "Shatter the Fortress",
+        difficulty: "Tactical",
+        gameplayMode: "breaking",
+        breakCost: 5,
+        desc: "Breaking Mode: Opponent sealed row 1. Sacrifice 5 barricades to smash the center gate and sprint through the rubble!",
+        explanation: "Use Break (-5) on the horizontal wall at (3, 0) to open a direct path to row 0.",
+        p1: { x: 4, y: 1 },
+        p2: { x: 4, y: 7 },
+        p1Walls: 5,
         p2Walls: 0,
         turn: 1,
         walls: [
-            { gx: 3, gy: 7, orientation: 'H', player: 1 }
+            { gx: 1, gy: 0, orientation: 'H', player: 2 },
+            { gx: 3, gy: 0, orientation: 'H', player: 2 },
+            { gx: 5, gy: 0, orientation: 'H', player: 2 }
+        ],
+        solution: { type: 'break', wallIndex: 1 }
+    },
+    {
+        title: "The Critical Detour",
+        difficulty: "Tactical",
+        gameplayMode: "normal",
+        desc: "Opponent is 2 steps from winning! Place the single horizontal barricade that forces a 6-step detour.",
+        explanation: "Place Horizontal wall at (3, 6) to seal the right side of the (3, 7) corridor and force Red around.",
+        p1: { x: 4, y: 4 },
+        p2: { x: 4, y: 6 },
+        p1Walls: 2,
+        p2Walls: 0,
+        turn: 1,
+        walls: [
+            { gx: 2, gy: 7, orientation: 'H', player: 1 },
+            { gx: 5, gy: 6, orientation: 'V', player: 1 }
         ],
         solution: { type: 'wall', gx: 3, gy: 6, orientation: 'H' }
     },
     {
-        title: "Diagonal Sidestep",
-        desc: "Opponent has a wall directly behind them. Execute the tournament diagonal jump!",
+        title: "Precision Diagonal Sidestep",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "A wall blocks straight ahead and another seals the left flank. Execute the only legal diagonal jump!",
+        explanation: "Move diagonally right to (4, 3) around Red's pawn since (3, 2) and (2, 3) are walled off.",
         p1: { x: 3, y: 4 },
         p2: { x: 3, y: 3 },
-        p1Walls: 1,
+        p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
-            { gx: 3, gy: 2, orientation: 'H', player: 2 }
+            { gx: 3, gy: 2, orientation: 'H', player: 2 },
+            { gx: 2, gy: 2, orientation: 'V', player: 2 }
         ],
         solution: { type: 'move', x: 4, y: 3 }
     },
     {
-        title: "The Double Chokepoint",
-        desc: "Opponent has two open paths. Place the critical wall that seals one route completely!",
-        p1: { x: 4, y: 3 },
-        p2: { x: 4, y: 5 },
-        p1Walls: 2,
+        title: "Rubble Breakthrough",
+        difficulty: "Master",
+        gameplayMode: "breaking",
+        breakCost: 5,
+        desc: "Breaking Mode: Your pawn is boxed in on both sides! Break the vertical wall blocking your escape lane.",
+        explanation: "Break the vertical wall at (4, 3) to walk straight through the rubble toward the goal.",
+        p1: { x: 4, y: 4 },
+        p2: { x: 1, y: 6 },
+        p1Walls: 6,
         p2Walls: 0,
         turn: 1,
         walls: [
-            { gx: 2, gy: 6, orientation: 'H', player: 1 },
-            { gx: 5, gy: 6, orientation: 'H', player: 1 }
+            { gx: 3, gy: 3, orientation: 'H', player: 2 },
+            { gx: 4, gy: 3, orientation: 'V', player: 2 },
+            { gx: 3, gy: 3, orientation: 'V', player: 2 }
         ],
-        solution: { type: 'wall', gx: 4, gy: 6, orientation: 'H' }
+        solution: { type: 'break', wallIndex: 1 }
     },
     {
         title: "King of the Hill Sprint",
-        desc: "Center race! Jump past opponent's wall and reach the crown square (4,4).",
-        p1: { x: 4, y: 5 },
-        p2: { x: 4, y: 3 },
+        difficulty: "Tactical",
+        gameplayMode: "normal",
+        isKoth: true,
+        desc: "King of the Hill: Both flanks are sealed. Leap straight over the defender onto the center crown (4,4)!",
+        explanation: "Jump over Red at (4, 5) directly onto the center crown square (4, 4) to win.",
+        p1: { x: 4, y: 6 },
+        p2: { x: 4, y: 5 },
         p1Walls: 1,
         p2Walls: 0,
         turn: 1,
         walls: [
-            { gx: 2, gy: 4, orientation: 'V', player: 2 },
-            { gx: 5, gy: 4, orientation: 'V', player: 2 }
+            { gx: 3, gy: 4, orientation: 'V', player: 2 },
+            { gx: 4, gy: 4, orientation: 'V', player: 2 }
         ],
         solution: { type: 'move', x: 4, y: 4 }
     },
     {
+        title: "The Double Chokepoint",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "Opponent has one narrow gap left on row 7. Drop the horizontal barricade that closes the gate!",
+        explanation: "Place Horizontal wall at (4, 6) to connect with (2, 6) and (6, 6) and force a long back-corridor detour.",
+        p1: { x: 4, y: 3 },
+        p2: { x: 4, y: 5 },
+        p1Walls: 1,
+        p2Walls: 0,
+        turn: 1,
+        walls: [
+            { gx: 2, gy: 6, orientation: 'H', player: 1 },
+            { gx: 6, gy: 6, orientation: 'H', player: 1 }
+        ],
+        solution: { type: 'wall', gx: 4, gy: 6, orientation: 'H' }
+    },
+    {
         title: "Flank Lockout",
-        desc: "Opponent is sprinting down column 7. Place a vertical wall to cut off their sprint!",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "Opponent is sprinting down column 7. Place a vertical wall to cut off their flank!",
+        explanation: "Place Vertical wall at (6, 5) to block Red from cutting inside toward the open center.",
         p1: { x: 6, y: 4 },
         p2: { x: 7, y: 5 },
         p1Walls: 2,
@@ -700,10 +745,13 @@ BarricadeGame.PUZZLES = [
     },
     {
         title: "The Overpass",
-        desc: "Both flanks are sealed with walls. Leap straight over the opponent for the breakthrough!",
+        difficulty: "Tactical",
+        gameplayMode: "normal",
+        desc: "Both flanks are sealed with vertical walls. Leap straight over the opponent for the breakthrough!",
+        explanation: "Jump straight north over Red from (2, 4) to (2, 2).",
         p1: { x: 2, y: 4 },
         p2: { x: 2, y: 3 },
-        p1Walls: 1,
+        p1Walls: 0,
         p2Walls: 2,
         turn: 1,
         walls: [
@@ -714,62 +762,65 @@ BarricadeGame.PUZZLES = [
     },
     {
         title: "The Backdoor Trap",
-        desc: "Opponent took a detour to the left. Seal the exit corridor to force them back!",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "Opponent took a detour to the left edge. Seal their exit corridor at (2, 5)!",
+        explanation: "Place Horizontal wall at (2, 5) to join with (0, 5) and trap Red behind the wall.",
         p1: { x: 4, y: 3 },
         p2: { x: 1, y: 4 },
-        p1Walls: 2,
+        p1Walls: 1,
         p2Walls: 0,
         turn: 1,
         walls: [
             { gx: 0, gy: 5, orientation: 'H', player: 1 }
         ],
-        solution: { type: 'wall', gx: 1, gy: 5, orientation: 'H' }
-    },
-    {
-        title: "The Cross Corridor",
-        desc: "Opponent wants to slip through center file 4. Place a horizontal wall to redirect them.",
-        p1: { x: 5, y: 3 },
-        p2: { x: 4, y: 4 },
-        p1Walls: 3,
-        p2Walls: 1,
-        turn: 1,
-        walls: [
-            { gx: 3, gy: 5, orientation: 'V', player: 2 }
-        ],
-        solution: { type: 'wall', gx: 3, gy: 4, orientation: 'H' }
+        solution: { type: 'wall', gx: 2, gy: 5, orientation: 'H' }
     },
     {
         title: "Escaping the Net",
-        desc: "Opponent tries to box you in from the right. Leap left diagonally to escape!",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "Opponent walled off row 3 and column 6. Leap left diagonally to escape the net!",
+        explanation: "Jump diagonally left to (4, 4) because straight north and right are blocked.",
         p1: { x: 5, y: 5 },
         p2: { x: 5, y: 4 },
-        p1Walls: 1,
+        p1Walls: 0,
         p2Walls: 2,
         turn: 1,
         walls: [
-            { gx: 4, gy: 3, orientation: 'H', player: 2 }
+            { gx: 4, gy: 3, orientation: 'H', player: 2 },
+            { gx: 5, gy: 3, orientation: 'V', player: 2 }
         ],
         solution: { type: 'move', x: 4, y: 4 }
     },
     {
-        title: "Tempo Steal",
-        desc: "Opponent is 3 moves out. Advance your pawn forward to maintain your tempo advantage!",
-        p1: { x: 4, y: 2 },
-        p2: { x: 1, y: 6 },
-        p1Walls: 0,
+        title: "Breaking the Siege",
+        difficulty: "Master",
+        gameplayMode: "breaking",
+        breakCost: 3,
+        desc: "Breaking Mode (Cost 3): Red sealed the finish line! Smash the wall at (3, 1) to open your winning lane.",
+        explanation: "Use Break (-3) on the horizontal wall at (3, 1) to clear the path to row 0.",
+        p1: { x: 3, y: 2 },
+        p2: { x: 5, y: 6 },
+        p1Walls: 3,
         p2Walls: 0,
         turn: 1,
         walls: [
-            { gx: 3, gy: 1, orientation: 'V', player: 2 }
+            { gx: 1, gy: 1, orientation: 'H', player: 2 },
+            { gx: 3, gy: 1, orientation: 'H', player: 2 },
+            { gx: 5, gy: 1, orientation: 'H', player: 2 }
         ],
-        solution: { type: 'move', x: 4, y: 1 }
+        solution: { type: 'break', wallIndex: 1 }
     },
     {
         title: "The Iron Gate",
-        desc: "Opponent has a straight runway to row 8. Place the wall that shuts down the entire wing.",
+        difficulty: "Master",
+        gameplayMode: "normal",
+        desc: "Opponent has a straight runway down file 2. Place the horizontal wall that shuts down the left wing!",
+        explanation: "Place Horizontal wall at (1, 5) to force Red all the way around (2, 6).",
         p1: { x: 3, y: 3 },
         p2: { x: 2, y: 5 },
-        p1Walls: 2,
+        p1Walls: 1,
         p2Walls: 1,
         turn: 1,
         walls: [
@@ -779,23 +830,30 @@ BarricadeGame.PUZZLES = [
     },
     {
         title: "Diagonal Leap",
-        desc: "A horizontal wall behind your opponent blocks a straight jump. Execute the diagonal leap right!",
+        difficulty: "Advanced",
+        gameplayMode: "normal",
+        desc: "A wall behind your opponent blocks straight north, and the left side is sealed. Execute the diagonal leap right!",
+        explanation: "Jump diagonally right to (7, 2) past Red's pawn.",
         p1: { x: 6, y: 3 },
         p2: { x: 6, y: 2 },
-        p1Walls: 1,
+        p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
-            { gx: 5, gy: 1, orientation: 'H', player: 2 }
+            { gx: 5, gy: 1, orientation: 'H', player: 2 },
+            { gx: 5, gy: 1, orientation: 'V', player: 2 }
         ],
         solution: { type: 'move', x: 7, y: 2 }
     },
     {
         title: "Central Stranglehold",
-        desc: "Opponent is descending through file 3. Place a vertical barrier to push them to the rim.",
+        difficulty: "Master",
+        gameplayMode: "normal",
+        desc: "Opponent is descending through file 3. Place a vertical barrier to push them toward the rim.",
+        explanation: "Place Vertical wall at (2, 3) to block file 3's lateral escape.",
         p1: { x: 4, y: 4 },
         p2: { x: 3, y: 4 },
-        p1Walls: 2,
+        p1Walls: 1,
         p2Walls: 0,
         turn: 1,
         walls: [
@@ -805,7 +863,11 @@ BarricadeGame.PUZZLES = [
     },
     {
         title: "Crown Infiltration",
-        desc: "King of the Hill mode! Opponent blocks file 4. Sidestep into crown center tile (4,4).",
+        difficulty: "Master",
+        gameplayMode: "normal",
+        isKoth: true,
+        desc: "King of the Hill: Red defends the center, but left a gap to the crown. Step onto (4,4) to win!",
+        explanation: "Move right onto the glowing center crown tile (4, 4) to claim victory.",
         p1: { x: 3, y: 4 },
         p2: { x: 5, y: 4 },
         p1Walls: 1,

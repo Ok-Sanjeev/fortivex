@@ -187,6 +187,20 @@
                 </div>
             </div>
 
+            <!-- Tactical Puzzle Bar (Visible only in Puzzle Mode) -->
+            <div id="puzzle-bar" class="puzzle-bar" style="display: none;">
+                <div class="puzzle-bar-header">
+                    <span id="puzzle-bar-title" class="puzzle-bar-title">Daily Puzzle 1/3</span>
+                    <span id="puzzle-bar-diff" class="puzzle-diff-badge">Tactical</span>
+                </div>
+                <div id="puzzle-bar-desc" class="puzzle-bar-desc">Find the winning tactical move.</div>
+                <div id="puzzle-solution-text" class="puzzle-solution-text" style="display: none;"></div>
+                <div class="puzzle-bar-actions">
+                    <button id="btn-puzzle-solution" class="btn-puzzle-action btn-puzzle-solution">👁️ Show Solution</button>
+                    <button id="btn-puzzle-reset" class="btn-puzzle-action">↻ Reset</button>
+                </div>
+            </div>
+
         </div>
 
         <!-- ========================================================
@@ -1347,6 +1361,64 @@
 
                 <!-- 8. START BOT MATCH BUTTON -->
                 <button id="btn-start-bot-match" class="btn-create-game-action">▶ Start Bot Match</button>
+            </div>
+        </div>
+
+        <!-- ========================================================
+             6b. LOCAL PASS & PLAY SETUP SHEET
+             ======================================================== -->
+        <div id="local-game-sheet" class="modal-bottom-sheet-overlay">
+            <div class="sheet-container-card">
+                <div class="sheet-handle-bar"></div>
+                <div class="sheet-header-title">
+                    <span>Local Pass &amp; Play</span>
+                    <button class="sheet-close-x close-modal-trigger">&times;</button>
+                </div>
+
+                <div class="sheet-form-label">1. GAME MODE</div>
+                <div class="sheet-mode-cards" style="flex-direction: column;">
+                    <div class="sheet-mode-box local-mode-box selected" data-preset="classic-normal">
+                        <svg viewBox="0 0 24 24"><path d="M19 22H5v-2h14v2zm-4-4H9v-2h6v2zm-1-4h-4V8h4v6zM12 2c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z"/></svg>
+                        <div>
+                            <div class="sheet-mode-text-title">Classic Normal (2P)</div>
+                            <div class="sheet-mode-text-sub">Traditional 1v1 · 10 Unbreakable Barricades</div>
+                        </div>
+                    </div>
+                    <div class="sheet-mode-box local-mode-box" data-preset="breaking">
+                        <svg viewBox="0 0 24 24"><path d="M14.5 2.5L11 9h6l-6.5 12.5L13 14H7l7.5-11.5z"/></svg>
+                        <div>
+                            <div class="sheet-mode-text-title">Barricade Breaking (2P)</div>
+                            <div class="sheet-mode-text-sub">Sacrifice walls to smash opposing barricades</div>
+                        </div>
+                    </div>
+                    <div class="sheet-mode-box local-mode-box" data-preset="koth">
+                        <svg viewBox="0 0 24 24"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .55-.45 1-1 1H6c-.55 0-1-.45-1-1v-1h14v1z"/></svg>
+                        <div>
+                            <div class="sheet-mode-text-title">King of the Hill (4P)</div>
+                            <div class="sheet-mode-text-sub">4-Player Pass &amp; Play · Race to Center Crown (4,4)</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="local-break-cost-section" class="break-cost-options-row" style="display: none;">
+                    <div class="sheet-form-label">2. BREAKING COST</div>
+                    <div class="sheet-pills-row">
+                        <div class="sheet-choice-pill local-break-cost-pill" data-cost="3">3 Barricades</div>
+                        <div class="sheet-choice-pill local-break-cost-pill selected" data-cost="5">5 Barricades (Default)</div>
+                        <div class="sheet-choice-pill local-break-cost-pill" data-cost="7">7 Barricades</div>
+                    </div>
+                </div>
+
+                <div class="sheet-form-label">TURN TIMER</div>
+                <div class="sheet-pills-row">
+                    <div class="sheet-choice-pill local-time-pill" data-sec="15">15s Blitz</div>
+                    <div class="sheet-choice-pill local-time-pill" data-sec="30">30s Rapid</div>
+                    <div class="sheet-choice-pill local-time-pill" data-sec="60">1 min</div>
+                    <div class="sheet-choice-pill local-time-pill selected" data-sec="180">3 min Standard</div>
+                    <div class="sheet-choice-pill local-time-pill" data-sec="300">5 min</div>
+                </div>
+
+                <button id="btn-start-local-match" class="btn-create-game-action">▶ Start Local Match</button>
             </div>
         </div>
 

@@ -208,4 +208,21 @@ test('Full engine state serialization and deserialization', () => {
     assert.strictEqual(restored.playerWalls[2], 4);
 });
 
+test('All 15 tactical puzzles load cleanly and solve with their declared solution', () => {
+    assert.strictEqual(BarricadeGame.PUZZLES.length, 15);
+    for (const puzzle of BarricadeGame.PUZZLES) {
+        const game = new BarricadeGame();
+        game.loadPuzzle(puzzle);
+        let res;
+        if (puzzle.solution.type === 'move') {
+            res = game.makePawnMove(puzzle.solution.x, puzzle.solution.y);
+        } else if (puzzle.solution.type === 'wall') {
+            res = game.placeWall(puzzle.solution.gx, puzzle.solution.gy, puzzle.solution.orientation);
+        } else if (puzzle.solution.type === 'break') {
+            res = game.breakWall(puzzle.solution.wallIndex, 1);
+        }
+        assert.strictEqual(res && res.success, true, `Puzzle "${puzzle.title}" solution failed: ${res && res.reason}`);
+    }
+});
+
 console.log(`\n🎉 All ${passedTests} engine tests passed successfully!\n`);

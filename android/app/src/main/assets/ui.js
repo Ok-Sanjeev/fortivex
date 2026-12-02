@@ -374,8 +374,11 @@ class BarricadeUI {
 
         // Modals & Bottom Sheets
         this.createGameSheet = document.getElementById('create-game-sheet');
+        this.localGameSheet = document.getElementById('local-game-sheet');
         this.friendsSheet = document.getElementById('friends-sheet');
         this.puzzlesSheet = document.getElementById('puzzles-sheet');
+        this.puzzleBar = document.getElementById('puzzle-bar');
+        this.puzzleSolutionText = document.getElementById('puzzle-solution-text');
         this.chatSheet = document.getElementById('chat-sheet');
         this.gameOverSheet = document.getElementById('gameover-sheet');
         this.signInSheet = document.getElementById('signin-sheet');
@@ -896,10 +899,49 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-local-play')?.addEventListener('click', () => {
-            this.playType = 'pvp';
-            this.isRanked = false;
-            this.startNewMatch({ mode: 'classic', initialWalls: 10, timeSec: 180 });
-            this.showToast('Local 2-Player Pass & Play');
+            this.openLocalGameSheet();
+        });
+
+        // Local Pass & Play Sheet selectors
+        document.querySelectorAll('.local-mode-box').forEach(box => {
+            box.addEventListener('click', () => {
+                document.querySelectorAll('.local-mode-box').forEach(b => b.classList.remove('selected'));
+                box.classList.add('selected');
+                const breakSection = document.getElementById('local-break-cost-section');
+                if (breakSection) {
+                    breakSection.style.display = (box.dataset.preset === 'breaking') ? 'block' : 'none';
+                }
+                sounds.playRotate();
+            });
+        });
+
+        document.querySelectorAll('.local-break-cost-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                document.querySelectorAll('.local-break-cost-pill').forEach(p => p.classList.remove('selected'));
+                pill.classList.add('selected');
+                sounds.playRotate();
+            });
+        });
+
+        document.querySelectorAll('.local-time-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                document.querySelectorAll('.local-time-pill').forEach(p => p.classList.remove('selected'));
+                pill.classList.add('selected');
+                sounds.playRotate();
+            });
+        });
+
+        document.getElementById('btn-start-local-match')?.addEventListener('click', () => {
+            this.startLocalMatchFromSheet();
+        });
+
+        // Puzzle Show Solution & Reset Buttons
+        document.getElementById('btn-puzzle-solution')?.addEventListener('click', () => {
+            this.showPuzzleSolution();
+        });
+
+        document.getElementById('btn-puzzle-reset')?.addEventListener('click', () => {
+            this.resetCurrentPuzzle();
         });
 
         document.getElementById('btn-watch-mode')?.addEventListener('click', () => {
@@ -934,7 +976,7 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-refresh-room-code')?.addEventListener('click', () => {
-            const randCode = 'BARR-' + Math.floor(1000 + Math.random() * 9000);
+            const randCode = 'FORT-' + Math.floor(100000 + Math.random() * 900000);
             const codeEl = document.getElementById('display-room-code');
             if (codeEl) codeEl.textContent = randCode;
             sounds.playRotate();
@@ -949,15 +991,12 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-start-local-from-friends')?.addEventListener('click', () => {
-            this.friendsSheet.classList.remove('open');
-            this.playType = 'pvp';
-            this.isRanked = false;
-            this.startNewMatch({ mode: 'classic', initialWalls: 10, timeSec: 180 });
-            this.showToast('Local 2-Player Pass & Play');
+            this.friendsSheet?.classList.remove('open');
+            this.openLocalGameSheet();
         });
 
         document.getElementById('btn-copy-live-link')?.addEventListener('click', () => {
-            const code = this.activeRoomCode || document.getElementById('display-room-code')?.textContent || 'BARR-8291';
+            const code = this.activeRoomCode || document.getElementById('display-room-code')?.textContent || 'FORT-000000';
             const link = `${window.location.origin}${window.location.pathname}?room=${code}`;
             if (navigator.clipboard) {
                 navigator.clipboard.writeText(link).then(() => {
@@ -1457,6 +1496,7 @@ class BarricadeUI {
         const openSheets = [
             this.ranksSheet,
             this.createGameSheet,
+            this.localGameSheet,
             this.friendsSheet,
             this.puzzlesSheet,
             this.chatSheet,
@@ -1921,6 +1961,13 @@ class BarricadeUI {
             this.vibrate([40, 40, 60]);
             this.isBreakMode = false;
             this.btnBreakWall?.classList.remove('active');
+
+            if (this.playType === 'puzzle') {
+                this.verifyPuzzleMove({ type: 'break', wallIndex });
+                this.render();
+                return;
+            }
+
             this.showToast(`💥 Barricade smashed (-${cost} walls)! Rubble permanently blocks new walls.`);
 
             if (this.playType === 'online_pvp') {
@@ -2478,13 +2525,94 @@ class BarricadeUI {
     }
 
     // ==========================================
+    // LOCAL PASS & PLAY SETUP
+    // ==========================================
+    openLocalGameSheet() {
+        this.localGameSheet?.classList.add('open');
+    }
+
+    startLocalMatchFromSheet() {
+        const preset = document.querySelector('.local-mode-box.selected')?.dataset.preset || 'classic-normal';
+        const timeSec = parseInt(document.querySelector('.local-time-pill.selected')?.dataset.sec || '180', 10);
+        const breakCost = parseInt(document.querySelector('.local-break-cost-pill.selected')?.dataset.cost || '5', 10);
+
+        this.localGameSheet?.classList.remove('open');
+        this.playType = 'pvp';
+        this.isRanked = false;
+        this.showPuzzleSolutionActive = false;
+
+        if (preset === 'koth') {
+            this.startNewMatch({ mode: 'koth', gameplayMode: 'normal', initialWalls: 5, timeSec });
+            this.showToast('Local 4-Player King of the Hill');
+        } else if (preset === 'breaking') {
+            this.startNewMatch({ mode: 'classic', gameplayMode: 'breaking', breakCost, initialWalls: 10, timeSec });
+            this.showToast(`Local Barricade Breaking (Cost ${breakCost})`);
+        } else {
+            this.startNewMatch({ mode: 'classic', gameplayMode: 'normal', initialWalls: 10, timeSec });
+            this.showToast('Local Classic Normal (2P)');
+        }
+    }
+
+    // ==========================================
     // DIRECT DAILY TACTICAL PUZZLES (3 FREE/DAY)
     // ==========================================
+    updatePuzzleBar() {
+        if (!this.puzzleBar) return;
+        if (this.playType !== 'puzzle' || !this.game.currentPuzzle) {
+            this.puzzleBar.style.display = 'none';
+            return;
+        }
+        const p = this.game.currentPuzzle;
+        this.puzzleBar.style.display = 'flex';
+        const titleEl = document.getElementById('puzzle-bar-title');
+        const diffEl = document.getElementById('puzzle-bar-diff');
+        const descEl = document.getElementById('puzzle-bar-desc');
+        if (titleEl) titleEl.textContent = `Puzzle ${this.dailyPuzzleIdx + 1}/3 · ${p.title}`;
+        if (diffEl) diffEl.textContent = p.difficulty || 'Tactical';
+        if (descEl) descEl.textContent = p.desc || '';
+        if (this.puzzleSolutionText) {
+            if (this.showPuzzleSolutionActive) {
+                this.puzzleSolutionText.style.display = 'block';
+                this.puzzleSolutionText.textContent = `💡 Solution: ${p.explanation || this.formatPuzzleSolution(p.solution)}`;
+            } else {
+                this.puzzleSolutionText.style.display = 'none';
+                this.puzzleSolutionText.textContent = '';
+            }
+        }
+    }
+
+    formatPuzzleSolution(sol) {
+        if (!sol) return '';
+        if (sol.type === 'move') return `Move pawn to (${sol.x}, ${sol.y}).`;
+        if (sol.type === 'wall') return `Place ${sol.orientation === 'H' ? 'Horizontal' : 'Vertical'} barricade at (${sol.gx}, ${sol.gy}).`;
+        if (sol.type === 'break') return `Tap Break (-${this.game.breakCost || 5}) and smash the highlighted barricade.`;
+        return '';
+    }
+
+    showPuzzleSolution() {
+        if (this.playType !== 'puzzle' || !this.game.currentPuzzle) return;
+        this.showPuzzleSolutionActive = true;
+        sounds.playRotate();
+        this.updatePuzzleBar();
+        this.render();
+    }
+
+    resetCurrentPuzzle() {
+        if (this.playType !== 'puzzle' || !this.game.currentPuzzle) return;
+        this.showPuzzleSolutionActive = false;
+        this.isBreakMode = false;
+        this.wallOrientation = null;
+        this.game.loadPuzzle(this.game.currentPuzzle);
+        this.updatePuzzleBar();
+        this.render();
+        this.showToast('Puzzle reset');
+    }
+
     openDailyPuzzleDirectly(isReplay = false) {
         const todayStr = new Date().toISOString().slice(0, 10);
         this.dailyPuzzles = BarricadeGame.getDailyPuzzles(todayStr);
 
-        let solvedToday = JSON.parse(localStorage.getItem('barricade_daily_' + todayStr) || '[]');
+        let solvedToday = JSON.parse(localStorage.getItem('fortivex_daily_' + todayStr) || localStorage.getItem('barricade_daily_' + todayStr) || '[]');
         if (isReplay) {
             this.dailyPuzzleIdx = 0;
         } else {
@@ -2505,9 +2633,13 @@ class BarricadeUI {
         const puzzle = this.dailyPuzzles[this.dailyPuzzleIdx];
         this.playType = 'puzzle';
         this.isRanked = false;
+        this.showPuzzleSolutionActive = false;
+        this.isBreakMode = false;
+        this.wallOrientation = null;
         this.game.loadPuzzle(puzzle);
         this.switchView('game');
         this.showToast(`Daily Puzzle ${this.dailyPuzzleIdx + 1}/3: ${puzzle.title}`);
+        this.updatePuzzleBar();
         this.render();
     }
 
@@ -2520,17 +2652,20 @@ class BarricadeUI {
             isCorrect = (move.x === sol.x && move.y === sol.y);
         } else if (sol.type === 'wall' && move.type === 'wall') {
             isCorrect = (move.gx === sol.gx && move.gy === sol.gy && move.orientation === sol.orientation);
+        } else if (sol.type === 'break' && move.type === 'break') {
+            isCorrect = (move.wallIndex === sol.wallIndex);
         }
 
         if (isCorrect) {
             sounds.playVictory();
             this.vibrate([30, 30]);
+            this.showPuzzleSolutionActive = false;
 
             const todayStr = new Date().toISOString().slice(0, 10);
-            let solvedToday = JSON.parse(localStorage.getItem('barricade_daily_' + todayStr) || '[]');
+            let solvedToday = JSON.parse(localStorage.getItem('fortivex_daily_' + todayStr) || localStorage.getItem('barricade_daily_' + todayStr) || '[]');
             if (!solvedToday.includes(this.dailyPuzzleIdx)) {
                 solvedToday.push(this.dailyPuzzleIdx);
-                localStorage.setItem('barricade_daily_' + todayStr, JSON.stringify(solvedToday));
+                localStorage.setItem('fortivex_daily_' + todayStr, JSON.stringify(solvedToday));
             }
 
             if (this.dailyPuzzleIdx < 2 && solvedToday.length < 3) {
@@ -2538,7 +2673,9 @@ class BarricadeUI {
                 setTimeout(() => {
                     this.dailyPuzzleIdx++;
                     const nextPuzzle = this.dailyPuzzles[this.dailyPuzzleIdx];
+                    this.showPuzzleSolutionActive = false;
                     this.game.loadPuzzle(nextPuzzle);
+                    this.updatePuzzleBar();
                     this.render();
                     this.showToast(`Daily Puzzle ${this.dailyPuzzleIdx + 1}/3: ${nextPuzzle.title}`);
                 }, 1200);
@@ -2781,6 +2918,16 @@ class BarricadeUI {
         this.renderPlayerCards();
         this.renderClocks();
         this.renderMoveLog();
+        this.updatePuzzleBar();
+
+        if (this.btnBreakWall) {
+            const isBreaking = this.game.gameplayMode === 'breaking';
+            this.btnBreakWall.style.display = isBreaking ? 'inline-flex' : 'none';
+            const costSpan = this.btnBreakWall.querySelector('span:last-child');
+            if (costSpan) {
+                costSpan.textContent = `Break (-${this.game.breakCost || 5})`;
+            }
+        }
     }
 
     renderUserBadges() {
@@ -2861,17 +3008,24 @@ class BarricadeUI {
             ? [] 
             : this.game.getValidPawnMoves(this.game.turn);
 
-        const isKoth = (this.game.gameMode === 'koth');
+        const isKoth = (this.game.gameMode === 'koth' || !!this.game.isKothPuzzle);
+        const sol = (this.playType === 'puzzle' && this.showPuzzleSolutionActive && this.game.currentPuzzle)
+            ? this.game.currentPuzzle.solution
+            : null;
         const tiles = this.boardGrid.querySelectorAll('.grid-tile');
 
         tiles.forEach(tile => {
-            tile.classList.remove('valid-dest', 'valid-jump');
+            tile.classList.remove('valid-dest', 'valid-jump', 'puzzle-solution-cell');
             const x = parseInt(tile.dataset.x, 10);
             const y = parseInt(tile.dataset.y, 10);
 
-            // King of the Hill center crown ONLY in KOTH mode
+            // King of the Hill center crown in KOTH mode & KOTH puzzles
             if (x === 4 && y === 4) {
                 tile.classList.toggle('koth-center-tile', isKoth);
+            }
+
+            if (sol && sol.type === 'move' && x === sol.x && y === sol.y) {
+                tile.classList.add('puzzle-solution-cell');
             }
 
             const move = validMoves.find(m => m.x === x && m.y === y);
@@ -2953,6 +3107,10 @@ class BarricadeUI {
                 wallDiv.className = `barricade-wall ${wallClass}`;
             }
 
+            if (this.playType === 'puzzle' && this.showPuzzleSolutionActive && this.game.currentPuzzle?.solution?.type === 'break' && this.game.currentPuzzle.solution.wallIndex === idx) {
+                wallDiv.classList.add('puzzle-solution-break');
+            }
+
             if (w.orientation === 'H') {
                 wallDiv.style.left = `${metrics.offsetLeft + w.gx * step}px`;
                 wallDiv.style.top = `${metrics.offsetTop + w.gy * step + metrics.cellSize}px`;
@@ -2989,6 +3147,25 @@ class BarricadeUI {
 
             this.placedWallsLayer.appendChild(wallDiv);
         });
+
+        // Show Solution Wall Overlay in Puzzle Mode
+        if (this.playType === 'puzzle' && this.showPuzzleSolutionActive && this.game.currentPuzzle?.solution?.type === 'wall') {
+            const sol = this.game.currentPuzzle.solution;
+            const solDiv = document.createElement('div');
+            solDiv.className = 'puzzle-solution-wall';
+            if (sol.orientation === 'H') {
+                solDiv.style.left = `${metrics.offsetLeft + sol.gx * step}px`;
+                solDiv.style.top = `${metrics.offsetTop + sol.gy * step + metrics.cellSize}px`;
+                solDiv.style.width = `${2 * metrics.cellSize + metrics.gapSize}px`;
+                solDiv.style.height = `${metrics.gapSize}px`;
+            } else {
+                solDiv.style.left = `${metrics.offsetLeft + sol.gx * step + metrics.cellSize}px`;
+                solDiv.style.top = `${metrics.offsetTop + sol.gy * step}px`;
+                solDiv.style.width = `${metrics.gapSize}px`;
+                solDiv.style.height = `${2 * metrics.cellSize + metrics.gapSize}px`;
+            }
+            this.placedWallsLayer.appendChild(solDiv);
+        }
     }
 
     renderPlayerCards() {
@@ -3041,7 +3218,7 @@ class BarricadeUI {
     openProfileScreen() {
         this.switchView('profile');
         if (!this.userId) {
-            this.userId = localStorage.getItem('fortivex_user_id') || 'usr_10116_m0cvq4';
+            this.userId = localStorage.getItem('fortivex_user_id');
         }
 
         // Show loading or cached state

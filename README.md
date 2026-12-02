@@ -1,43 +1,109 @@
-# FORTIVEX — Competitive Online Multiplayer Strategy Board Game
+# FORTIVEX — Competitive Online Strategy Board Game
 
-A production-grade, mobile-first Web & PWA abstract strategy board game featuring real-time multiplayer, 4-tier AI engine, 4-Player King of the Hill center race, and tactical Barricade Breaking mechanics.
-
----
-
-## 📱 Features & Highlights
-
-1. **Brand Identity:**
-   - Dark modern competitive design with amber-gold accents (`#f59e0b`) and emerald action buttons (`#22c55e`).
-   - Side-by-side player HUD with active turn glow, mini wall indicators (`▬ 10 /10`), and move notation banner (`1. e2`).
-
-2. **Core Game Modes:**
-   - **Mode A: Normal Mode:** Pure competitive Quoridor tournament rules. Zero breaking clutter.
-   - **Mode B: Barricade Breaking Mode:** Spend barricades from your own inventory (cost 3, 5, or 7; default 5) to smash an opponent's placed barricade. Broken rubble allows pawns to pass through freely while permanently blocking any new wall placements.
-   - **Classic 2-Player Race:** P1 (Blue) vs P2 (Red) racing across the board.
-   - **King of the Hill (4 Players):** Blue, Red, Green, and Yellow pawns racing to claim the glowing center crown tile `(4, 4)`.
-
-3. **Autonomous AI Engine (4 Difficulties):**
-   - **Easy (Tactical Novice):** Fast BFS shortest path advance with basic threat blocking.
-   - **Medium (Strategist):** Evaluates path differentials and bottleneck chokepoints.
-   - **Hard (Grandmaster Minimax):** Multi-ply Minimax search with counter-move evaluation and tactical wall breaks.
-   - **Impossible (Apex Engine):** Deep strategic search, corridor traps, jump priorities, and ruthless endgame calculation.
-
-4. **Identity & Username Allocation:**
-   - Centralized sequential username generator starting at `noob10001`.
-   - Guest accounts, social login, and persistent ratings with +30 win / -30 loss standard ranked scoring.
-
-5. **Multiplayer & Custom Rooms:**
-   - Custom multiplayer rooms with instant 4-digit room codes (`FORT-XXXX`).
-   - Configurable turn clocks (15s, 20s, 30s, 45s, 1+0, 3+0), barricade counts (Quick 5, Standard 7, Chaos 9, Classic 10), and breaking cost options (3, 5, 7).
+**FORTIVEX** is a mobile-first, server-authoritative online multiplayer Quoridor-style strategy board game built with Node.js (`http` + `ws`), vanilla JavaScript, and a native Android WebView wrapper (`io.fortivex.game`).
 
 ---
 
-## 🚀 How to Launch and Play
+## Key Features
 
-### On Your Phone 📱
-Connect to the same Wi-Fi network:
-👉 **`http://192.168.31.162:3000`**
+### Game Modes
+- **Play Ranked (Online 1v1):** Server-authoritative competitive matchmaking with live turn clocks (+2s Fischer increment), 45-second disconnect grace recovery, and fixed **+30 / -30 Elo** rating updates.
+- **Classic Normal (2P):** Standard tournament Quoridor rules with 10 unbreakable barricades per player.
+- **Barricade Breaking (2P):** Signature tactical mode where players sacrifice barricades from their inventory (cost **3**, **5**, or **7**) to smash an opposing wall into permanent walkable rubble.
+- **King of the Hill (4P):** Four-player free-for-all starting on all four edges (`P1` Blue, `P2` Red, `P3` Green, `P4` Yellow) racing to capture the center crown tile `(4, 4)`, with full 4-player timeout/forfeit turn skipping.
+- **Local Pass & Play:** Configurable offline/couch multiplayer supporting **Classic Normal (2P)**, **Barricade Breaking (2P)** with selectable break cost, and **King of the Hill (4P)** with customizable turn timers.
+- **VS Computer (4-Tier AI):** Client-side and server-side AI engine (`Easy`, `Medium`, `Hard`, `Impossible`) backed by 100 persistent AI profiles (`noob10001`–`noob10100`).
+- **Daily Tactical Puzzles (3 Free/Day):** 15 curated puzzles spanning **Breaking Mode breakthroughs**, **precision diagonal jumps**, **detour traps**, and **KOTH crown tactics**, complete with difficulty badges, reset, and a **Show Solution** visual board overlay + tactical explanation.
+- **Live Spectating & Match Replays:** Watch public non-passworded matches live or replay completed matches move-by-move from your profile.
 
-### On Your PC 💻
-👉 **`http://localhost:3000`**  
-Or run `start-game.bat`.
+### Competitive Ranking & Player Profiles
+9-tier competitive ladder starting at **1200 (Silver)** with custom vector SVG rank badges:
+
+| Rank | Rating |
+|---|---:|
+| Grandmaster | 2400+ |
+| Master | 2200–2399 |
+| Diamond | 2000–2199 |
+| Emerald | 1800–1999 |
+| Sapphire | 1600–1799 |
+| Gold | 1400–1599 |
+| Silver | 1200–1399 |
+| Bronze | 1000–1199 |
+| Iron | 0–999 |
+
+Profiles track career win/loss records, rating progression charts (`7d`, `30d`, `All`), paginated match history, win streaks, and 11 unlockable achievements.
+
+---
+
+## Security & Multiplayer Integrity
+
+FORTIVEX enforces server-authoritative gameplay and defense-in-depth controls:
+- **Bearer Session Authentication:** Guest (`/api/auth/guest`) and Google OAuth (`/api/auth/google`) logins issue cryptographic `fv_` session tokens validated via `Authorization: Bearer <token>`. `sessionToken` is never stored or returned inside user objects.
+- **Fail-Closed Google OAuth:** `auth_google.js` verifies RS256 signatures against Google's JWKS certificates and rejects all Google logins if `GOOGLE_CLIENT_ID` is unset.
+- **Server-Assigned Seats & Room Codes:** Room codes (`FORT-XXXXXX`) are generated server-side via `crypto.randomInt`. WebSocket `join_room`/`reconnect_room` and HTTP `/api/rooms/move` derive player roles strictly from the server's seat table.
+- **Hashed Room Passwords:** Room passwords are salted and hashed with `crypto.scryptSync` and compared with `crypto.timingSafeEqual`; plain-text passwords and hashes are never persisted or serialized.
+- **Strict Static Allowlist & CSP:** Only explicit frontend assets are served (`404` for `db/`, `server.js`, `package.json`, etc.), with `script-src 'self'` (zero `unsafe-inline` scripts), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `escapeHtml()` output encoding across all dynamic DOM templates.
+- **Abuse & Crash Resilience:** WebSocket `maxPayload` (16 KB), per-IP connection cap (20), per-socket message rate limiting (20 msgs/sec), proxy-aware HTTP rate limiting (`TRUST_PROXY=1`), socket/HTTP `clientError` handlers, and atomic active-room crash recovery.
+
+See [SECURITY_CHANGES.md](SECURITY_CHANGES.md) for the full audit and verification log.
+
+---
+
+## Project Structure
+
+```text
+├── index.html          # Mobile-first UI shell & bottom-sheet modals
+├── bootstrap.js        # Startup cache/SW cleanup (externalized for strict CSP)
+├── styles.css          # Dark competitive theme, board & puzzle styling
+├── game.js             # Authoritative 9x9 board engine, BFS pathing, 15 puzzles
+├── ai.js               # 4-tier minimax / alpha-beta AI engine
+├── ui.js               # Frontend controller, WebSocket client, XSS-escaped DOM
+├── audio.js            # Web Audio API sound effects
+├── ranks.js            # Centralized 9-rank thresholds & SVG badge generator
+├── server.js           # HTTP + WebSocket authoritative multiplayer server
+├── db.js               # Atomic JSON persistence, session hygiene, crash recovery
+├── db_postgres.js      # Optional PostgreSQL adapter (when DATABASE_URL is set)
+├── auth_google.js      # Google OAuth 2.0 RS256 JWKS verifier
+├── tests/              # Engine, backend, AI, profile, multiplayer, security, auth, resilience, CSP & load tests
+└── android/            # Native Android WebView container (API 34, TLS-only)
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+- Node.js 20+
+
+### Run Locally
+```bash
+npm install
+npm start
+```
+Open `http://localhost:3000` in your browser.
+
+### Environment Variables
+| Variable | Description | Default |
+|---|---|---|
+| `PORT` | HTTP/WebSocket listen port | `3000` |
+| `HOST` | Bind address | `0.0.0.0` |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Client ID (fail-closed if unset) | *(unset)* |
+| `ALLOWED_ORIGINS` | Comma-separated CORS allowlist | Same-origin + Capacitor/localhost |
+| `TRUST_PROXY` | Set to `1` behind a reverse proxy to honor `X-Forwarded-For` | `0` |
+| `DATABASE_URL` | Optional PostgreSQL connection string | *(unset — uses JSON store)* |
+
+### Run All Tests (10 Suites + 100-Client Load Benchmark)
+```bash
+npm test
+```
+
+### Sync Android WebView Assets
+```bash
+npm run sync:android
+```
+Release `.aab` and `.apk` bundles are built automatically via `.github/workflows/android-release.yml` on push to `main`.
+
+### Docker (Non-Root `USER node`)
+```bash
+docker compose up --build
+```
