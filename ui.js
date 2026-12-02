@@ -893,6 +893,9 @@ class BarricadeUI {
                 if (breakSection) {
                     breakSection.style.display = (box.dataset.preset === 'breaking') ? 'block' : 'none';
                 }
+                if (typeof window.syncModalTimeOptions === 'function') {
+                    window.syncModalTimeOptions('local', box.dataset.preset === 'koth');
+                }
                 sounds.playRotate();
             });
         });
@@ -1648,9 +1651,21 @@ class BarricadeUI {
         const codeEl = document.getElementById('display-room-code');
         if (codeEl) codeEl.textContent = randCode;
 
-        if (prefillCode) {
+        if (prefillCode && typeof prefillCode === 'object' && prefillCode.mode) {
+            document.querySelectorAll('.room-mode-box').forEach(b => {
+                b.classList.toggle('selected', b.dataset.mode === prefillCode.mode);
+            });
+        } else if (typeof prefillCode === 'string' && prefillCode) {
             const joinInput = document.getElementById('join-room-input');
             if (joinInput) joinInput.value = prefillCode;
+        }
+
+        const selectedRoomMode = document.querySelector('.room-mode-box.selected')?.dataset.mode || 'classic';
+        if (typeof window.syncModalTimeOptions === 'function') {
+            window.syncModalTimeOptions('room', selectedRoomMode === 'koth');
+        }
+        if (typeof window.updateRoomConfigSummary === 'function') {
+            window.updateRoomConfigSummary();
         }
 
         this.switchRoomTab(activeTab);
@@ -1684,7 +1699,7 @@ class BarricadeUI {
         const mode = document.querySelector('.room-mode-box.selected')?.dataset.mode || 'classic';
         const gameplayMode = document.querySelector('.room-gameplay-pill.selected')?.dataset.gameplay || 'breaking';
         const breakCost = parseInt(document.querySelector('.room-break-cost-pill.selected')?.dataset.cost || '5', 10);
-        const timeSec = parseInt(document.querySelector('.room-time-pill.selected')?.dataset.sec || '30', 10);
+        const timeSec = parseInt(document.querySelector('.room-time-pill.selected')?.dataset.sec || (mode === 'koth' ? '30' : '180'), 10);
         const walls = parseInt(document.querySelector('.room-wall-pill.selected')?.dataset.walls || (mode === 'koth' ? '5' : '10'), 10);
         const colorChoice = document.querySelector('.room-color-pill.selected')?.dataset.color || 'blue';
         const hostColor = (colorChoice === 'random') ? (Math.random() < 0.5 ? 'blue' : 'red') : colorChoice;
@@ -2560,6 +2575,11 @@ class BarricadeUI {
             }
         }
 
+        const effectiveMode = preset.mode || document.querySelector('#bot-sheet .bot-mode-box.selected')?.dataset.mode || 'classic';
+        if (typeof window.syncModalTimeOptions === 'function') {
+            window.syncModalTimeOptions('bot', effectiveMode === 'koth');
+        }
+
         this.botSheet?.classList.add('open');
     }
 
@@ -2580,12 +2600,16 @@ class BarricadeUI {
     }
 
     openLocalGameSheet() {
+        const preset = document.querySelector('.local-mode-box.selected')?.dataset.preset || 'classic-normal';
+        if (typeof window.syncModalTimeOptions === 'function') {
+            window.syncModalTimeOptions('local', preset === 'koth');
+        }
         this.localGameSheet?.classList.add('open');
     }
 
     startLocalMatchFromSheet() {
         const preset = document.querySelector('.local-mode-box.selected')?.dataset.preset || 'classic-normal';
-        const timeSec = parseInt(document.querySelector('.local-time-pill.selected')?.dataset.sec || '180', 10);
+        const timeSec = parseInt(document.querySelector('.local-time-pill.selected')?.dataset.sec || (preset === 'koth' ? '30' : '180'), 10);
         const breakCost = parseInt(document.querySelector('.local-break-cost-pill.selected')?.dataset.cost || '5', 10);
 
         this.localGameSheet?.classList.remove('open');
@@ -2841,7 +2865,7 @@ class BarricadeUI {
         const mode = document.querySelector('#bot-sheet .bot-mode-box.selected')?.dataset.mode || 'classic';
         const breakCost = parseInt(document.querySelector('#bot-sheet .bot-break-cost-pill.selected')?.dataset.cost || '5', 10);
         const walls = parseInt(document.querySelector('#bot-sheet .bot-wall-pill.selected')?.dataset.walls || (mode === 'koth' ? '5' : '10'), 10);
-        const timeSec = parseInt(document.querySelector('#bot-sheet .bot-time-pill.selected')?.dataset.sec || '180', 10);
+        const timeSec = parseInt(document.querySelector('#bot-sheet .bot-time-pill.selected')?.dataset.sec || (mode === 'koth' ? '30' : '180'), 10);
         const colorChoice = document.querySelector('#bot-sheet .bot-color-pill.selected')?.dataset.color || 'blue';
         const myColor = (colorChoice === 'random') ? (Math.random() < 0.5 ? 'blue' : 'red') : colorChoice;
 
@@ -2907,13 +2931,14 @@ class BarricadeUI {
         const breakCost = (gameplayMode === 'breaking') ? (opts.breakCost !== undefined ? opts.breakCost : 5) : 0;
         const initialWalls = opts.initialWalls !== undefined ? opts.initialWalls : (mode === 'koth' ? 5 : 10);
 
+        const isTurnTimer = (mode === 'koth');
         this.matchStartTime = Date.now();
         this.game = new BarricadeGame({
             gameMode: mode,
             gameplayMode: gameplayMode,
             breakCost: breakCost,
             initialWalls: initialWalls,
-            timeControl: { initialSec: opts.timeSec || 180, incrementSec: 0 }
+            timeControl: { initialSec: opts.timeSec || (isTurnTimer ? 30 : 180), incrementSec: 0, isTurnTimer }
         });
 
         this.isAiThinking = false;
@@ -4209,11 +4234,38 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    // Shared helper: KOTH uses Turn Time (15s/30s/45s/1m); Classic & Breaking use Game Time (1m/3m/5m)
+    window.syncModalTimeOptions = function(prefix, isKoth) {
+        const targetType = isKoth ? 'turn' : 'game';
+        const defaultSec = isKoth ? '30' : '180';
+        const label = document.getElementById(`${prefix}-time-label`);
+        if (label) {
+            label.textContent = (prefix === 'bot')
+                ? (isKoth ? '6. TURN TIME' : '6. TIME')
+                : (isKoth ? 'TURN TIME' : 'TIME');
+        }
+        const pills = document.querySelectorAll(`.${prefix}-time-pill`);
+        let hasVisibleSelected = false;
+        pills.forEach(p => {
+            const matches = p.dataset.timeType === targetType;
+            p.style.display = matches ? '' : 'none';
+            if (matches && p.classList.contains('selected')) {
+                hasVisibleSelected = true;
+            }
+        });
+        if (!hasVisibleSelected) {
+            pills.forEach(p => {
+                p.classList.toggle('selected', p.dataset.timeType === targetType && p.dataset.sec === defaultSec);
+            });
+        }
+    };
+
     // Custom Room Builder Pills
     document.querySelectorAll('.room-mode-box').forEach(b => {
         b.addEventListener('click', () => {
             document.querySelectorAll('.room-mode-box').forEach(x => x.classList.remove('selected'));
             b.classList.add('selected');
+            window.syncModalTimeOptions('room', b.dataset.mode === 'koth');
         });
     });
 
@@ -4243,6 +4295,7 @@ document.addEventListener('DOMContentLoaded', () => {
         b.addEventListener('click', () => {
             document.querySelectorAll('.bot-mode-box').forEach(x => x.classList.remove('selected'));
             b.classList.add('selected');
+            window.syncModalTimeOptions('bot', b.dataset.mode === 'koth');
         });
     });
 
@@ -4284,19 +4337,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const mode = document.querySelector('.room-mode-box.selected')?.dataset.mode || 'classic';
         const gameplay = document.querySelector('.room-gameplay-pill.selected')?.dataset.gameplay || 'breaking';
         const cost = document.querySelector('.room-break-cost-pill.selected')?.dataset.cost || '5';
-        const time = document.querySelector('.room-time-pill.selected')?.dataset.sec || '30';
+        const timeSec = parseInt(document.querySelector('.room-time-pill.selected')?.dataset.sec || (mode === 'koth' ? '30' : '180'), 10);
         const walls = document.querySelector('.room-wall-pill.selected')?.dataset.walls || '10';
         const vis = document.querySelector('.room-vis-pill.selected')?.dataset.visibility || 'public';
 
         const modeStr = (mode === 'koth') ? 'King of the Hill (4P)' : 'Classic (2P)';
         const gameStr = (gameplay === 'breaking') ? `Breaking (Cost ${cost})` : 'Normal Mode';
+        const timeStr = (mode === 'koth')
+            ? `${timeSec >= 60 ? `${timeSec / 60} min` : `${timeSec}s`} Turn`
+            : `${timeSec / 60} min`;
         const visStr = (vis === 'public') ? 'Public Room' : 'Private (Code Only)';
 
         const previewEl = document.getElementById('room-config-preview-text');
         if (previewEl) {
-            previewEl.textContent = `${modeStr} · ${gameStr} · ${time}s Turn · ${walls} Barricades · ${visStr}`;
+            previewEl.textContent = `${modeStr} · ${gameStr} · ${timeStr} · ${walls} Barricades · ${visStr}`;
         }
     }
+    window.updateRoomConfigSummary = updateRoomConfigSummary;
 
     document.querySelectorAll('.room-vis-pill').forEach(p => {
         p.addEventListener('click', () => {

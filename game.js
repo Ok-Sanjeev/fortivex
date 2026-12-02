@@ -369,8 +369,11 @@ class BarricadeGame {
         const actionDesc = `${colLetter}${rowNum}`;
 
         this.pawns[this.turn] = { x: tx, y: ty };
-        if (this.timeControl.incrementSec) {
-            this.playerTimeLeft[this.turn] += this.timeControl.incrementSec;
+        const activeTurn = this.turn;
+        if (this.gameMode === 'koth' || this.timeControl.isTurnTimer) {
+            this.playerTimeLeft[activeTurn] = this.timeControl.initialSec;
+        } else if (this.timeControl.incrementSec) {
+            this.playerTimeLeft[activeTurn] += this.timeControl.incrementSec;
         }
 
         if (this.isGoal(this.turn, tx, ty)) {
@@ -386,7 +389,6 @@ class BarricadeGame {
             to: { x: tx, y: ty }
         });
 
-        const activeTurn = this.turn;
         if (!this.winner) {
             this.turn = (this.turn % this.numPlayers) + 1;
         }
@@ -511,7 +513,9 @@ class BarricadeGame {
         });
 
         this.playerWalls[this.turn]--;
-        if (this.timeControl.incrementSec) {
+        if (this.gameMode === 'koth' || this.timeControl.isTurnTimer) {
+            this.playerTimeLeft[this.turn] = this.timeControl.initialSec;
+        } else if (this.timeControl.incrementSec) {
             this.playerTimeLeft[this.turn] += this.timeControl.incrementSec;
         }
 
@@ -559,6 +563,11 @@ class BarricadeGame {
         this.playerWalls[player] -= cost;
         wall.isBroken = true;
         wall.brokenBy = player;
+        if (this.gameMode === 'koth' || this.timeControl.isTurnTimer) {
+            this.playerTimeLeft[player] = this.timeControl.initialSec;
+        } else if (this.timeControl.incrementSec) {
+            this.playerTimeLeft[player] += this.timeControl.incrementSec;
+        }
 
         const colLetter = String.fromCharCode(97 + wall.gx);
         const rowNum = 8 - wall.gy;

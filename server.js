@@ -438,14 +438,15 @@ function createServerRoom({
 
     const mode = settings.mode || 'classic';
     const maxPlayers = mode === 'koth' ? 4 : 2;
-    const initialTime = settings.timeSec || 180;
+    const isTurnTimer = (mode === 'koth');
+    const initialTime = settings.timeSec || (isTurnTimer ? 30 : 180);
 
     const game = new BarricadeGame({
         gameMode: mode,
         gameplayMode: settings.gameplayMode || 'normal',
         breakCost: (settings.gameplayMode === 'breaking') ? (settings.breakCost || 5) : 0,
         initialWalls: settings.walls || (mode === 'koth' ? 5 : 10),
-        timeControl: { initialSec: initialTime, incrementSec: 2 }
+        timeControl: { initialSec: initialTime, incrementSec: isTurnTimer ? 0 : 2, isTurnTimer }
     });
 
     const now = Date.now();
@@ -533,14 +534,20 @@ function restoreActiveRoomsFromPersistence() {
                 const r = persisted[code];
                 if (!r || (r.status !== 'playing' && r.status !== 'waiting')) continue;
 
+                const restoredMode = r.settings?.mode || 'classic';
+                const restoredIsTurnTimer = (restoredMode === 'koth');
                 const game = r.gameState
                     ? BarricadeGame.deserialize(r.gameState)
                     : new BarricadeGame({
-                        gameMode: r.settings?.mode || 'classic',
+                        gameMode: restoredMode,
                         gameplayMode: r.settings?.gameplayMode || 'normal',
                         breakCost: (r.settings?.gameplayMode === 'breaking') ? (r.settings?.breakCost || 5) : 0,
-                        initialWalls: r.settings?.walls || (r.settings?.mode === 'koth' ? 5 : 10),
-                        timeControl: { initialSec: r.settings?.timeSec || 180, incrementSec: 2 }
+                        initialWalls: r.settings?.walls || (restoredMode === 'koth' ? 5 : 10),
+                        timeControl: {
+                            initialSec: r.settings?.timeSec || (restoredIsTurnTimer ? 30 : 180),
+                            incrementSec: restoredIsTurnTimer ? 0 : 2,
+                            isTurnTimer: restoredIsTurnTimer
+                        }
                     });
 
                 const restoredRoom = {
@@ -1555,10 +1562,15 @@ function applyAuthoritativeMove(room, playerRole, move) {
     }
 
     const now = Date.now();
-    // Deadline-based turn clock: deduct elapsed time and add +2s increment
+    // KOTH uses a per-turn timer that resets after every move; Classic/Breaking use a whole-game clock
     if (room.timers && room.timers[playerRole] !== undefined) {
-        const elapsedSec = room.turnStartedAt ? Math.max(0, (now - room.turnStartedAt) / 1000) : 0;
-        room.timers[playerRole] = Math.max(0, Math.round(room.timers[playerRole] - elapsedSec)) + 2;
+        if (room.game.gameMode === 'koth' || room.game.timeControl?.isTurnTimer) {
+            room.timers[playerRole] = room.game.timeControl?.initialSec || room.settings?.timeSec || 30;
+        } else {
+            const elapsedSec = room.turnStartedAt ? Math.max(0, (now - room.turnStartedAt) / 1000) : 0;
+            const inc = room.game.timeControl?.incrementSec || 0;
+            room.timers[playerRole] = Math.max(0, Math.round(room.timers[playerRole] - elapsedSec)) + inc;
+        }
     }
 
     // Skip any forfeited players in 4-player KOTH

@@ -1028,14 +1028,15 @@
                         </div>
                     </div>
 
-                    <div class="sheet-form-label">TURN TIME</div>
+                    <div id="room-time-label" class="sheet-form-label">TIME</div>
                     <div class="sheet-pills-row">
-                        <div class="sheet-choice-pill room-time-pill" data-sec="15">15s</div>
-                        <div class="sheet-choice-pill room-time-pill" data-sec="20">20s</div>
-                        <div class="sheet-choice-pill room-time-pill selected" data-sec="30">30s</div>
-                        <div class="sheet-choice-pill room-time-pill" data-sec="45">45s</div>
-                        <div class="sheet-choice-pill room-time-pill" data-sec="60">1 min</div>
-                        <div class="sheet-choice-pill room-time-pill" data-sec="180">3 min</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="game" data-sec="60">1 min</div>
+                        <div class="sheet-choice-pill room-time-pill selected" data-time-type="game" data-sec="180">3 min</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="game" data-sec="300">5 min</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="turn" data-sec="15" style="display: none;">15s</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="turn" data-sec="30" style="display: none;">30s</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="turn" data-sec="45" style="display: none;">45s</div>
+                        <div class="sheet-choice-pill room-time-pill" data-time-type="turn" data-sec="60" style="display: none;">1 min</div>
                     </div>
 
                     <div class="sheet-form-label">INITIAL BARRICADES</div>
@@ -1327,14 +1328,16 @@
                     </div>
                 </div>
 
-                <!-- 6. TURN TIMER -->
-                <div class="sheet-form-label">6. TURN TIMER</div>
+                <!-- 6. TIME / TURN TIME -->
+                <div id="bot-time-label" class="sheet-form-label">6. TIME</div>
                 <div class="sheet-pills-row">
-                    <div class="sheet-choice-pill bot-time-pill" data-sec="15">15s Blitz</div>
-                    <div class="sheet-choice-pill bot-time-pill" data-sec="30">30s Rapid</div>
-                    <div class="sheet-choice-pill bot-time-pill" data-sec="45">45s</div>
-                    <div class="sheet-choice-pill bot-time-pill" data-sec="60">1 min</div>
-                    <div class="sheet-choice-pill bot-time-pill selected" data-sec="180">3 min Standard</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="game" data-sec="60">1 min</div>
+                    <div class="sheet-choice-pill bot-time-pill selected" data-time-type="game" data-sec="180">3 min</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="game" data-sec="300">5 min</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="turn" data-sec="15" style="display: none;">15s</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="turn" data-sec="30" style="display: none;">30s</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="turn" data-sec="45" style="display: none;">45s</div>
+                    <div class="sheet-choice-pill bot-time-pill" data-time-type="turn" data-sec="60" style="display: none;">1 min</div>
                 </div>
 
                 <!-- 7. PLAY AS -->
@@ -1399,13 +1402,15 @@
                     </div>
                 </div>
 
-                <div class="sheet-form-label">TURN TIMER</div>
+                <div id="local-time-label" class="sheet-form-label">TIME</div>
                 <div class="sheet-pills-row">
-                    <div class="sheet-choice-pill local-time-pill" data-sec="15">15s Blitz</div>
-                    <div class="sheet-choice-pill local-time-pill" data-sec="30">30s Rapid</div>
-                    <div class="sheet-choice-pill local-time-pill" data-sec="60">1 min</div>
-                    <div class="sheet-choice-pill local-time-pill selected" data-sec="180">3 min Standard</div>
-                    <div class="sheet-choice-pill local-time-pill" data-sec="300">5 min</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="game" data-sec="60">1 min</div>
+                    <div class="sheet-choice-pill local-time-pill selected" data-time-type="game" data-sec="180">3 min</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="game" data-sec="300">5 min</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="turn" data-sec="15" style="display: none;">15s</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="turn" data-sec="30" style="display: none;">30s</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="turn" data-sec="45" style="display: none;">45s</div>
+                    <div class="sheet-choice-pill local-time-pill" data-time-type="turn" data-sec="60" style="display: none;">1 min</div>
                 </div>
 
                 <button id="btn-start-local-match" class="btn-create-game-action">▶ Start Local Match</button>

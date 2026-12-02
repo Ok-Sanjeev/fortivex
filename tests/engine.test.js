@@ -226,4 +226,29 @@ test('All 15 tactical puzzles load cleanly and solve with their declared solutio
     }
 });
 
+test('KOTH turn timer resets after move/wall, Classic clock does not', () => {
+    const koth = new BarricadeGame({
+        gameMode: 'koth',
+        timeControl: { initialSec: 30, incrementSec: 0, isTurnTimer: true }
+    });
+    koth.playerTimeLeft[1] = 12;
+    const mRes = koth.makePawnMove(4, 7);
+    assert.strictEqual(mRes.success, true);
+    assert.strictEqual(koth.playerTimeLeft[1], 30, 'KOTH turn timer should reset to 30s after pawn move');
+
+    koth.playerTimeLeft[2] = 9;
+    const wRes = koth.placeWall(2, 2, 'H');
+    assert.strictEqual(wRes.success, true);
+    assert.strictEqual(koth.playerTimeLeft[2], 30, 'KOTH turn timer should reset to 30s after wall placement');
+
+    const classic = new BarricadeGame({
+        gameMode: 'classic',
+        timeControl: { initialSec: 180, incrementSec: 0, isTurnTimer: false }
+    });
+    classic.playerTimeLeft[1] = 142;
+    const cRes = classic.makePawnMove(4, 7);
+    assert.strictEqual(cRes.success, true);
+    assert.strictEqual(classic.playerTimeLeft[1], 142, 'Classic game clock should NOT reset after a move');
+});
+
 console.log(`\n🎉 All ${passedTests} engine tests passed successfully!\n`);
