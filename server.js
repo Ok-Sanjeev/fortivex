@@ -575,16 +575,36 @@ function broadcastToRoom(roomCode, message, excludeWs = null) {
 
 function parseJsonBody(req, callback) {
     let body = '';
+    let aborted = false;
+    req.on('error', () => { aborted = true; });
     req.on('data', chunk => {
+        if (aborted) return;
         body += chunk;
-        if (body.length > 1e6) req.destroy();
+        if (body.length > 1e6) {
+            aborted = true;
+            req.destroy();
+        }
     });
     req.on('end', () => {
+        if (aborted) return;
+        let data;
         try {
-            const data = body ? JSON.parse(body) : {};
-            callback(null, data);
+            data = body ? JSON.parse(body) : {};
         } catch (e) {
-            callback(e);
+            try {
+                callback(e);
+            } catch (cbErr) {
+                console.error('Unhandled error in JSON error callback:', cbErr);
+            }
+            return;
+        }
+        try {
+            const maybePromise = callback(null, data);
+            if (maybePromise && typeof maybePromise.catch === 'function') {
+                maybePromise.catch(err => console.error('Unhandled async route error:', err));
+            }
+        } catch (cbErr) {
+            console.error('Unhandled sync route error:', cbErr);
         }
     });
 }
@@ -1569,6 +1589,14 @@ const MAX_WS_PER_IP = 20;
 const MAX_WS_MSGS_PER_SEC = 20;
 
 wss.on('connection', (ws, req) => {
+    ws.on('error', (err) => {
+        if (err && err.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') {
+            try { ws.close(1009, 'Message too big'); } catch (e) { try { ws.terminate(); } catch (_) {} }
+        } else {
+            try { ws.terminate(); } catch (e) {}
+        }
+    });
+
     const clientIp = getClientIp(req);
     const currentIpCount = wsIpConnections.get(clientIp) || 0;
     if (currentIpCount >= MAX_WS_PER_IP) {
@@ -1578,6 +1606,7 @@ wss.on('connection', (ws, req) => {
         return;
     }
     wsIpConnections.set(clientIp, currentIpCount + 1);
+    let ipDecremented = false;
 
     const headerToken = extractBearerToken(req);
     let msgWindowStart = Date.now();
@@ -1593,7 +1622,7 @@ wss.on('connection', (ws, req) => {
         isSpectator: false
     };
 
-    ws.on('message', (messageRaw) => {
+    ws.on('message', (messageRaw, isBinary) => {
         const now = Date.now();
         if (now - msgWindowStart > 1000) {
             msgWindowStart = now;
@@ -1609,8 +1638,19 @@ wss.on('connection', (ws, req) => {
             }
         }
 
+        if (isBinary) {
+            try {
+                ws.send(JSON.stringify({ type: 'error', reason: 'Binary frames are not supported' }));
+                ws.close(1003, 'Unsupported data');
+            } catch (e) {}
+            return;
+        }
+
         try {
             const data = JSON.parse(messageRaw);
+            if (!data || typeof data !== 'object' || Array.isArray(data)) {
+                return ws.send(JSON.stringify({ type: 'error', reason: 'Invalid message payload' }));
+            }
 
             // 1. Join Room channel (Server assigns seat from authenticated token; ignores client role)
             if (data.type === 'join_room') {
@@ -1770,9 +1810,12 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
-        const count = wsIpConnections.get(clientIp) || 0;
-        if (count <= 1) wsIpConnections.delete(clientIp);
-        else wsIpConnections.set(clientIp, count - 1);
+        if (!ipDecremented) {
+            ipDecremented = true;
+            const count = wsIpConnections.get(clientIp) || 0;
+            if (count <= 1) wsIpConnections.delete(clientIp);
+            else wsIpConnections.set(clientIp, count - 1);
+        }
 
         if (clientSession.roomCode) {
             const sockets = roomSockets.get(clientSession.roomCode);
@@ -1838,6 +1881,19 @@ function gracefulShutdown(signal) {
         process.exit(0);
     }, 3000);
 }
+
+server.on('clientError', (err, socket) => {
+    if (err && err.code === 'ECONNRESET') return;
+    try {
+        if (socket && socket.writable) {
+            socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+        }
+        if (socket) socket.destroy();
+    } catch (e) {}
+});
+
+process.on('uncaughtException', (e) => console.error('[uncaught]', e));
+process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 
 if (require.main === module) {
     process.on('SIGINT', () => gracefulShutdown('SIGINT'));
