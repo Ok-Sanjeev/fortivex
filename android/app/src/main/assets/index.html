@@ -1264,15 +1264,17 @@
                 <div class="sheet-handle-bar"></div>
 
                 <div class="sheet-header-title">
-                    <span>🤖 Play vs Computer</span>
+                    <span id="bot-sheet-title">🤖 Play vs Computer</span>
                     <button id="btn-close-bot-sheet" class="sheet-close-x close-modal-trigger">&times;</button>
                 </div>
 
                 <!-- 1. GAMEPLAY MODE (Normal vs Barricade Breaking) -->
-                <div class="sheet-form-label">1. GAMEPLAY MODE</div>
-                <div class="sheet-pills-row">
-                    <div class="sheet-choice-pill bot-gameplay-pill selected" data-gameplay="normal">Normal (No Breaking)</div>
-                    <div class="sheet-choice-pill bot-gameplay-pill" data-gameplay="breaking">💥 Barricade Breaking</div>
+                <div id="bot-gameplay-mode-section">
+                    <div class="sheet-form-label">1. GAMEPLAY MODE</div>
+                    <div class="sheet-pills-row">
+                        <div class="sheet-choice-pill bot-gameplay-pill selected" data-gameplay="normal">Normal (No Breaking)</div>
+                        <div class="sheet-choice-pill bot-gameplay-pill" data-gameplay="breaking">💥 Barricade Breaking</div>
+                    </div>
                 </div>
 
                 <!-- 2. AI DIFFICULTY (Always visible & selectable in BOTH modes!) -->
@@ -1285,21 +1287,23 @@
                 </div>
 
                 <!-- 3. GAME TYPE (Classic vs King of Hill) -->
-                <div class="sheet-form-label">3. GAME TYPE</div>
-                <div class="sheet-mode-cards">
-                    <div class="sheet-mode-box bot-mode-box selected" data-mode="classic">
-                        <svg viewBox="0 0 24 24"><path d="M19 22H5v-2h14v2zm-4-4H9v-2h6v2zm-1-4h-4V8h4v6zM12 2c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z"/></svg>
-                        <div>
-                            <div class="sheet-mode-text-title">Classic</div>
-                            <div class="sheet-mode-text-sub">2 players · Race to end</div>
+                <div id="bot-game-type-section">
+                    <div class="sheet-form-label">3. GAME TYPE</div>
+                    <div class="sheet-mode-cards">
+                        <div class="sheet-mode-box bot-mode-box selected" data-mode="classic">
+                            <svg viewBox="0 0 24 24"><path d="M19 22H5v-2h14v2zm-4-4H9v-2h6v2zm-1-4h-4V8h4v6zM12 2c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3z"/></svg>
+                            <div>
+                                <div class="sheet-mode-text-title">Classic</div>
+                                <div class="sheet-mode-text-sub">2 players · Race to end</div>
+                            </div>
                         </div>
-                    </div>
 
-                    <div class="sheet-mode-box bot-mode-box" data-mode="koth">
-                        <svg viewBox="0 0 24 24"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .55-.45 1-1 1H6c-.55 0-1-.45-1-1v-1h14v1z"/></svg>
-                        <div>
-                            <div class="sheet-mode-text-title">King of the Hill</div>
-                            <div class="sheet-mode-text-sub">4 players · Race to center crown</div>
+                        <div class="sheet-mode-box bot-mode-box" data-mode="koth">
+                            <svg viewBox="0 0 24 24"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .55-.45 1-1 1H6c-.55 0-1-.45-1-1v-1h14v1z"/></svg>
+                            <div>
+                                <div class="sheet-mode-text-title">King of the Hill</div>
+                                <div class="sheet-mode-text-sub">4 players · Race to center crown</div>
+                            </div>
                         </div>
                     </div>
                 </div>

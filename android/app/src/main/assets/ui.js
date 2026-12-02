@@ -743,7 +743,7 @@ class BarricadeUI {
             btn.addEventListener('click', () => {
                 const mode = btn.dataset.mode || 'classic';
                 const gp = btn.dataset.gameplay || 'normal';
-                this.openBotSheet({ mode, gameplayMode: gp });
+                this.openBotSheet({ mode, gameplayMode: gp, lockMode: true });
             });
         });
 
@@ -868,7 +868,7 @@ class BarricadeUI {
         });
 
         document.getElementById('btn-vs-computer')?.addEventListener('click', () => {
-            this.botSheet?.classList.add('open');
+            this.openBotSheet({ lockMode: false });
         });
 
         document.getElementById('btn-play-friends')?.addEventListener('click', () => {
@@ -2522,6 +2522,10 @@ class BarricadeUI {
     // VS COMPUTER & LOCAL PASS & PLAY SETUP
     // ==========================================
     openBotSheet(preset = {}) {
+        const gpSection = document.getElementById('bot-gameplay-mode-section');
+        const typeSection = document.getElementById('bot-game-type-section');
+        const titleEl = document.getElementById('bot-sheet-title');
+
         if (preset.mode) {
             document.querySelectorAll('.bot-mode-box').forEach(b => {
                 b.classList.toggle('selected', b.dataset.mode === preset.mode);
@@ -2540,6 +2544,22 @@ class BarricadeUI {
                 breakSec.style.display = (preset.gameplayMode === 'breaking') ? 'block' : 'none';
             }
         }
+
+        const lockMode = !!preset.lockMode;
+        if (gpSection) gpSection.style.display = lockMode ? 'none' : 'block';
+        if (typeSection) typeSection.style.display = lockMode ? 'none' : 'block';
+        if (titleEl) {
+            if (!lockMode) {
+                titleEl.textContent = '🤖 Play vs Computer';
+            } else if (preset.mode === 'koth') {
+                titleEl.textContent = '👑 King of the Hill vs 3 Bots';
+            } else if (preset.gameplayMode === 'breaking') {
+                titleEl.textContent = '💥 Barricade Breaking vs Computer';
+            } else {
+                titleEl.textContent = '🤖 Classic Normal vs Computer';
+            }
+        }
+
         this.botSheet?.classList.add('open');
     }
 
