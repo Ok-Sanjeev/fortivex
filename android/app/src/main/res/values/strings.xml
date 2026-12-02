@@ -4,4 +4,5 @@
     <string name="exit_confirm_message">Are you sure you want to exit the game?</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>
+    <string name="fortivex_server_url" translatable="false">https://fortivex.onrender.com</string>
 </resources>

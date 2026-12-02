@@ -96,8 +96,15 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                // Inject native indicator to Web JS
-                mWebView.evaluateJavascript("window.IS_NATIVE_ANDROID = true; console.log('[FortivexNative] Android bridge active');", null);
+                String configuredUrl = getString(R.string.fortivex_server_url).trim();
+                String safeUrl = configuredUrl.replace("\\", "\\\\").replace("\"", "\\\"");
+                // Inject native indicator and configured production backend URL to Web JS
+                mWebView.evaluateJavascript(
+                        "window.IS_NATIVE_ANDROID = true;" +
+                        (safeUrl.isEmpty() ? "" : "window.FORTIVEX_SERVER_URL = \"" + safeUrl + "\";") +
+                        "console.log('[FortivexNative] Android bridge active');",
+                        null
+                );
             }
         });
 

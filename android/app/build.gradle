@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace 'io.fortivex.game'
-    compileSdk 34
+    compileSdk 35
 
     defaultConfig {
         applicationId "io.fortivex.game"
         minSdk 23
-        targetSdk 34
+        targetSdk 35
         versionCode 1
         versionName "1.0.0"
 
@@ -29,7 +29,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (project.hasProperty('RELEASE_STORE_FILE')) {
                 signingConfig signingConfigs.release
