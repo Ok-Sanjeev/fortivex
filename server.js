@@ -1772,6 +1772,10 @@ wss.on('connection', (ws, req) => {
                     return ws.send(JSON.stringify({ type: 'move_error', reason: 'Spectators cannot make moves' }));
                 }
 
+                if (!room.playerUserIds || room.playerUserIds[clientSession.role] !== clientSession.userId) {
+                    return ws.send(JSON.stringify({ type: 'move_error', reason: 'Seat ownership changed' }));
+                }
+
                 // Strictly enforce session role to eliminate role spoofing
                 const playerRole = clientSession.role;
                 const result = applyAuthoritativeMove(room, playerRole, data.move);

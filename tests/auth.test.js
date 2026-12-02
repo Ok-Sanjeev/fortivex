@@ -318,6 +318,114 @@ async function run() {
             assert.strictEqual(stats.json.onlineCount, 0, 'onlineCount must be 0 when no clients are connected');
         });
 
+        // 10. Seated WS cannot make a move after seat ownership changes
+        await test('Seated WebSocket cannot make a move after another user takes over seat', async () => {
+            const roomRes = await httpRequest(port, 'POST', '/api/rooms/create', {
+                isPublic: true,
+                settings: { mode: 'classic', gameplayMode: 'normal' }
+            }, { Authorization: `Bearer ${tokenA}` });
+            const code = roomRes.json.room.code;
+            await httpRequest(port, 'POST', '/api/rooms/join', { code }, { Authorization: `Bearer ${tokenB}` });
+
+            await new Promise((resolve, reject) => {
+                const ws = new WebSocket(wsBase);
+                ws.on('open', () => {
+                    ws.send(JSON.stringify({ type: 'join_room', code, token: tokenA, clientId: 'seat_owner' }));
+                });
+                ws.on('message', (raw) => {
+                    const msg = JSON.parse(raw);
+                    if (msg.type === 'room_joined') {
+                        assert.strictEqual(msg.role, 1);
+                        // Simulate seat 1 taken over by userB
+                        activeRooms.get(code).playerUserIds[1] = userB.id;
+                        ws.send(JSON.stringify({ type: 'make_move', move: { type: 'move', x: 4, y: 7 } }));
+                    } else if (msg.type === 'move_error') {
+                        assert(msg.reason.includes('Seat ownership changed'));
+                        ws.close();
+                        resolve();
+                    }
+                });
+                ws.on('error', reject);
+            });
+        });
+
+        // 11. Spectator cannot join private or passworded room without password
+        await test('Spectator cannot join private or password-protected room without password', async () => {
+            const privRes = await httpRequest(port, 'POST', '/api/rooms/create', {
+                isPublic: false,
+                settings: { mode: 'classic' }
+            }, { Authorization: `Bearer ${tokenA}` });
+            const privCode = privRes.json.room.code;
+
+            await new Promise((resolve, reject) => {
+                const ws = new WebSocket(wsBase);
+                ws.on('open', () => {
+                    ws.send(JSON.stringify({ type: 'join_room', code: privCode, isSpectator: true, clientId: 'spec1' }));
+                });
+                ws.on('message', (raw) => {
+                    const msg = JSON.parse(raw);
+                    assert.strictEqual(msg.type, 'error');
+                    ws.close();
+                    resolve();
+                });
+                ws.on('error', reject);
+            });
+
+            const pwdRes = await httpRequest(port, 'POST', '/api/rooms/create', {
+                isPublic: true,
+                password: 'room-secret-xyz',
+                settings: { mode: 'classic' }
+            }, { Authorization: `Bearer ${tokenA}` });
+            const pwdCode = pwdRes.json.room.code;
+
+            await new Promise((resolve, reject) => {
+                const ws = new WebSocket(wsBase);
+                ws.on('open', () => {
+                    ws.send(JSON.stringify({ type: 'join_room', code: pwdCode, isSpectator: true, clientId: 'spec2' }));
+                });
+                ws.on('message', (raw) => {
+                    const msg = JSON.parse(raw);
+                    assert.strictEqual(msg.type, 'error');
+                    ws.close();
+                    resolve();
+                });
+                ws.on('error', reject);
+            });
+        });
+
+        // 12. Deleting an account invalidates all of its sessions (old token returns 401)
+        await test('Deleting an account invalidates all of its sessions and old token returns 401', async () => {
+            const gDel = await httpRequest(port, 'POST', '/api/auth/guest', {});
+            const delToken = gDel.json.token;
+
+            const delRes = await httpRequest(port, 'POST', '/api/auth/delete-account', {}, { Authorization: `Bearer ${delToken}` });
+            assert.strictEqual(delRes.status, 200);
+
+            const afterDel = await httpRequest(port, 'POST', '/api/user/update-avatar', { avatar: '👑' }, { Authorization: `Bearer ${delToken}` });
+            assert.strictEqual(afterDel.status, 401, 'Deleted account token must return 401');
+        });
+
+        // 13. sessionToken is never present in any API response except top-level token on login
+        await test('sessionToken is never leaked inside user/profile/leaderboard API responses', async () => {
+            const gCheck = await httpRequest(port, 'POST', '/api/auth/guest', {});
+            const t = gCheck.json.token;
+            const uId = gCheck.json.user.id;
+
+            assert.strictEqual(gCheck.raw.includes('sessionToken'), false);
+
+            const prof = await httpRequest(port, 'GET', `/api/user/profile?userId=${uId}`, null, { Authorization: `Bearer ${t}` });
+            assert.strictEqual(prof.status, 200);
+            assert.strictEqual(prof.raw.includes('sessionToken'), false);
+
+            const av = await httpRequest(port, 'POST', '/api/user/update-avatar', { avatar: '👑' }, { Authorization: `Bearer ${t}` });
+            assert.strictEqual(av.status, 200);
+            assert.strictEqual(av.raw.includes('sessionToken'), false);
+
+            const lb = await httpRequest(port, 'GET', '/api/leaderboard');
+            assert.strictEqual(lb.status, 200);
+            assert.strictEqual(lb.raw.includes('sessionToken'), false);
+        });
+
     } finally {
         await new Promise(resolve => server.close(resolve));
     }
