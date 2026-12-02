@@ -155,7 +155,7 @@ test('Straight jump over adjacent opponent pawn', () => {
     assert.ok(straightJump, 'Should have straight jump over opponent to (4, 3)');
 });
 
-test('Diagonal jump when straight jump is blocked by wall', () => {
+test('Diagonal jump is disallowed when straight jump is blocked by wall', () => {
     const game = new BarricadeGame({ gameMode: 'classic' });
     game.pawns[1] = { x: 4, y: 5 };
     game.pawns[2] = { x: 4, y: 4 };
@@ -164,10 +164,11 @@ test('Diagonal jump when straight jump is blocked by wall', () => {
     game.turn = 1;
 
     const moves = game.getValidPawnMoves(1);
-    const diagLeft = moves.find(m => m.x === 3 && m.y === 4 && m.isJump);
-    const diagRight = moves.find(m => m.x === 5 && m.y === 4 && m.isJump);
-    assert.ok(diagLeft, 'Should have diagonal jump to (3, 4)');
-    assert.ok(diagRight, 'Should have diagonal jump to (5, 4)');
+    const diagLeft = moves.find(m => m.x === 3 && m.y === 4);
+    const diagRight = moves.find(m => m.x === 5 && m.y === 4);
+    assert.ok(!diagLeft, 'Should NOT allow diagonal jump to (3, 4)');
+    assert.ok(!diagRight, 'Should NOT allow diagonal jump to (5, 4)');
+    assert.ok(moves.every(m => m.x === 4 || m.y === 5), 'All valid moves must be orthogonal to (4, 5)');
 });
 
 // 7. Path Trapping Validation

@@ -314,7 +314,7 @@ class BarricadeGame {
         return null;
     }
 
-    // Robust Pawn Movement & Tournament Jump Rules (Supports 2 and 4 Players)
+    // Robust Pawn Movement & Orthogonal Jump Rules (Supports 2 and 4 Players)
     getValidPawnMoves(player = this.turn) {
         if (this.winner) return [];
         const currentPos = this.pawns[player];
@@ -337,7 +337,7 @@ class BarricadeGame {
 
             const occupiedPlayer = this.isCellOccupied(nx, ny, player);
             if (occupiedPlayer) {
-                // Adjacent pawn detected: Try straight jump over it!
+                // Adjacent pawn detected: Try straight jump over it (no diagonal jumps)
                 const jx = nx + dir.dx;
                 const jy = ny + dir.dy;
                 const canStraightJump = this.isInside(jx, jy) && 
@@ -346,21 +346,6 @@ class BarricadeGame {
 
                 if (canStraightJump) {
                     moves.push({ x: jx, y: jy, isJump: true });
-                } else {
-                    // Straight jump blocked by wall, board edge, or another pawn -> Diagonal jump allowed!
-                    const perpDirs = (dir.dx === 0) 
-                        ? [{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }] 
-                        : [{ dx: 0, dy: -1 }, { dx: 0, dy: 1 }];
-
-                    for (const pDir of perpDirs) {
-                        const diagX = nx + pDir.dx;
-                        const diagY = ny + pDir.dy;
-                        if (this.isInside(diagX, diagY) && 
-                            !this.isEdgeBlocked(nx, ny, diagX, diagY) && 
-                            !this.isCellOccupied(diagX, diagY, player)) {
-                            moves.push({ x: diagX, y: diagY, isJump: true });
-                        }
-                    }
                 }
             } else {
                 moves.push({ x: nx, y: ny, isJump: false });
@@ -657,21 +642,21 @@ BarricadeGame.PUZZLES = [
         solution: { type: 'wall', gx: 3, gy: 6, orientation: 'H' }
     },
     {
-        title: "Precision Diagonal Sidestep",
+        title: "Corridor Hurdle",
         difficulty: "Advanced",
         gameplayMode: "normal",
-        desc: "A wall blocks straight ahead and another seals the left flank. Execute the only legal diagonal jump!",
-        explanation: "Move diagonally right to (4, 3) around Red's pawn since (3, 2) and (2, 3) are walled off.",
+        desc: "Red sealed both flanks of your lane! Leap straight over Red's pawn to break forward.",
+        explanation: "Jump straight over Red's pawn at (3, 3) to land on (3, 2).",
         p1: { x: 3, y: 4 },
         p2: { x: 3, y: 3 },
         p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
-            { gx: 3, gy: 2, orientation: 'H', player: 2 },
-            { gx: 2, gy: 2, orientation: 'V', player: 2 }
+            { gx: 2, gy: 2, orientation: 'V', player: 2 },
+            { gx: 3, gy: 2, orientation: 'V', player: 2 }
         ],
-        solution: { type: 'move', x: 4, y: 3 }
+        solution: { type: 'move', x: 3, y: 2 }
     },
     {
         title: "Rubble Breakthrough",
@@ -777,21 +762,21 @@ BarricadeGame.PUZZLES = [
         solution: { type: 'wall', gx: 2, gy: 5, orientation: 'H' }
     },
     {
-        title: "Escaping the Net",
+        title: "Straight-Line Hurdle",
         difficulty: "Advanced",
         gameplayMode: "normal",
-        desc: "Opponent walled off row 3 and column 6. Leap left diagonally to escape the net!",
-        explanation: "Jump diagonally left to (4, 4) because straight north and right are blocked.",
+        desc: "Both sides of file 5 are walled off. Leap straight over Red's pawn to advance!",
+        explanation: "Jump straight over Red at (5, 4) to land on (5, 3).",
         p1: { x: 5, y: 5 },
         p2: { x: 5, y: 4 },
         p1Walls: 0,
         p2Walls: 2,
         turn: 1,
         walls: [
-            { gx: 4, gy: 3, orientation: 'H', player: 2 },
+            { gx: 4, gy: 3, orientation: 'V', player: 2 },
             { gx: 5, gy: 3, orientation: 'V', player: 2 }
         ],
-        solution: { type: 'move', x: 4, y: 4 }
+        solution: { type: 'move', x: 5, y: 3 }
     },
     {
         title: "Breaking the Siege",
@@ -829,21 +814,21 @@ BarricadeGame.PUZZLES = [
         solution: { type: 'wall', gx: 1, gy: 5, orientation: 'H' }
     },
     {
-        title: "Diagonal Leap",
+        title: "Goal-Line Vault",
         difficulty: "Advanced",
         gameplayMode: "normal",
-        desc: "A wall behind your opponent blocks straight north, and the left side is sealed. Execute the diagonal leap right!",
-        explanation: "Jump diagonally right to (7, 2) past Red's pawn.",
-        p1: { x: 6, y: 3 },
-        p2: { x: 6, y: 2 },
+        desc: "Red is standing one step in front of the finish line with both flanks sealed. Vault straight over Red to win!",
+        explanation: "Jump straight over Red at (6, 1) onto the goal line at (6, 0).",
+        p1: { x: 6, y: 2 },
+        p2: { x: 6, y: 1 },
         p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
-            { gx: 5, gy: 1, orientation: 'H', player: 2 },
-            { gx: 5, gy: 1, orientation: 'V', player: 2 }
+            { gx: 5, gy: 0, orientation: 'V', player: 2 },
+            { gx: 6, gy: 0, orientation: 'V', player: 2 }
         ],
-        solution: { type: 'move', x: 7, y: 2 }
+        solution: { type: 'move', x: 6, y: 0 }
     },
     {
         title: "Central Stranglehold",
@@ -866,16 +851,16 @@ BarricadeGame.PUZZLES = [
         difficulty: "Master",
         gameplayMode: "normal",
         isKoth: true,
-        desc: "King of the Hill: Red sealed the direct horizontal lane! Execute a diagonal jump around Red onto (4, 4).",
-        explanation: "Jump diagonally past Red at (3, 4) onto the center crown (4, 4) since (2, 4) is blocked.",
-        p1: { x: 3, y: 5 },
+        desc: "King of the Hill: Red sealed the top and bottom of the lane! Jump straight over Red onto the center crown (4, 4).",
+        explanation: "Jump straight right over Red at (3, 4) onto the center crown (4, 4).",
+        p1: { x: 2, y: 4 },
         p2: { x: 3, y: 4 },
         p1Walls: 0,
         p2Walls: 1,
         turn: 1,
         walls: [
             { gx: 2, gy: 3, orientation: 'H', player: 2 },
-            { gx: 2, gy: 3, orientation: 'V', player: 2 }
+            { gx: 2, gy: 4, orientation: 'H', player: 2 }
         ],
         solution: { type: 'move', x: 4, y: 4 }
     }
