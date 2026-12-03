@@ -346,6 +346,21 @@ class BarricadeGame {
 
                 if (canStraightJump) {
                     moves.push({ x: jx, y: jy, isJump: true });
+                } else {
+                    // Straight jump blocked by wall, board edge, or another pawn -> sideways jump around blocking pawn
+                    const perpDirs = (dir.dx === 0)
+                        ? [{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }]
+                        : [{ dx: 0, dy: -1 }, { dx: 0, dy: 1 }];
+
+                    for (const pDir of perpDirs) {
+                        const diagX = nx + pDir.dx;
+                        const diagY = ny + pDir.dy;
+                        if (this.isInside(diagX, diagY) &&
+                            !this.isEdgeBlocked(nx, ny, diagX, diagY) &&
+                            !this.isCellOccupied(diagX, diagY, player)) {
+                            moves.push({ x: diagX, y: diagY, isJump: true });
+                        }
+                    }
                 }
             } else {
                 moves.push({ x: nx, y: ny, isJump: false });

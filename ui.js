@@ -2340,6 +2340,10 @@ class BarricadeUI {
             }
         }
 
+        // Always exit wall mode if drag ended without placing so player is never stuck
+        this.wallOrientation = null;
+        this.btnOrientH?.classList.remove('active');
+        this.btnOrientV?.classList.remove('active');
         this.hideGhostWall();
     }
 
@@ -2562,8 +2566,19 @@ class BarricadeUI {
             return;
         }
 
-        // 1. WALL PLACEMENT: If wall mode is selected
-        if (this.wallOrientation) {
+        // If user taps a valid move tile (or uses touch tap instead of drag), prioritize pawn movement
+        const validMoveTile = e.target.closest('.grid-tile.valid-move');
+        if (e.pointerType === 'touch' || (validMoveTile && this.wallOrientation)) {
+            if (this.wallOrientation) {
+                this.wallOrientation = null;
+                this.btnOrientH?.classList.remove('active');
+                this.btnOrientV?.classList.remove('active');
+                this.hideGhostWall();
+            }
+        }
+
+        // 1. WALL PLACEMENT: Mouse hover + click when wall mode is active (touch uses hold-and-drag only)
+        if (this.wallOrientation && e.pointerType !== 'touch') {
             if (!this.hoverGroove) {
                 this.checkGrooveAtPoint(e.clientX, e.clientY, this.wallOrientation, true);
             }
