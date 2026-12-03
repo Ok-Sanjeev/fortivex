@@ -652,14 +652,26 @@ class BarricadeUI {
         this.btnStartBotMatch = document.getElementById('btn-start-bot-match');
         this.btnCloseBotSheet = document.getElementById('btn-close-bot-sheet');
 
-        // Build 9x9 Grid Tiles
+        // Build 9x9 Grid Tiles (respecting player perspective flip for Red P2)
+        this.rebuildBoardGrid();
+    }
+
+    isBoardFlipped() {
+        return (this.playType === 'pve' || this.playType === 'online_pvp') &&
+               this.game && this.game.numPlayers === 2 &&
+               this.myPlayerRole === 2;
+    }
+
+    rebuildBoardGrid() {
+        if (!this.boardGrid) return;
+        const flipped = this.isBoardFlipped();
         this.boardGrid.innerHTML = '';
-        for (let y = 0; y < 9; y++) {
-            for (let x = 0; x < 9; x++) {
+        for (let vy = 0; vy < 9; vy++) {
+            for (let vx = 0; vx < 9; vx++) {
                 const tile = document.createElement('div');
                 tile.className = 'grid-tile';
-                tile.dataset.x = x;
-                tile.dataset.y = y;
+                tile.dataset.x = flipped ? (8 - vx) : vx;
+                tile.dataset.y = flipped ? (8 - vy) : vy;
                 this.boardGrid.appendChild(tile);
             }
         }
@@ -2379,10 +2391,11 @@ class BarricadeUI {
         let bestGroove = null;
         let minScore = Infinity;
 
-        for (let gy = 0; gy < 8; gy++) {
-            for (let gx = 0; gx < 8; gx++) {
-                const cx = metrics.cellRect00.left + gx * step + metrics.cellSize + (metrics.gapSize / 2);
-                const cy = metrics.cellRect00.top + gy * step + metrics.cellSize + (metrics.gapSize / 2);
+        const flipped = this.isBoardFlipped();
+        for (let vgy = 0; vgy < 8; vgy++) {
+            for (let vgx = 0; vgx < 8; vgx++) {
+                const cx = metrics.cellRect00.left + vgx * step + metrics.cellSize + (metrics.gapSize / 2);
+                const cy = metrics.cellRect00.top + vgy * step + metrics.cellSize + (metrics.gapSize / 2);
 
                 const dx = Math.abs(clientX - cx);
                 const dy = Math.abs(targetY - cy);
@@ -2400,7 +2413,10 @@ class BarricadeUI {
 
                 if (score < minScore) {
                     minScore = score;
-                    bestGroove = { gx, gy };
+                    bestGroove = {
+                        gx: flipped ? (7 - vgx) : vgx,
+                        gy: flipped ? (7 - vgy) : vgy
+                    };
                 }
             }
         }
@@ -2492,8 +2508,9 @@ class BarricadeUI {
     }
 
     getBoardMetrics() {
-        const cell00 = this.boardGrid.querySelector('[data-x="0"][data-y="0"]');
-        const cell10 = this.boardGrid.querySelector('[data-x="1"][data-y="0"]');
+        const tiles = this.boardGrid.querySelectorAll('.grid-tile');
+        const cell00 = tiles[0];
+        const cell10 = tiles[1];
         if (!cell00 || !cell10) return null;
 
         const cellRect00 = cell00.getBoundingClientRect();
@@ -2530,18 +2547,21 @@ class BarricadeUI {
 
         const step = metrics.cellSize + metrics.gapSize;
         const validation = this.game.validateWallPlacement(gx, gy, orientation, this.game.turn);
+        const flipped = this.isBoardFlipped();
+        const vgx = flipped ? (7 - gx) : gx;
+        const vgy = flipped ? (7 - gy) : gy;
 
         this.ghostWallSnap.style.display = 'block';
         this.ghostWallSnap.className = `ghost-wall-snap ${validation.valid ? 'valid' : 'invalid'}`;
 
         if (orientation === 'H') {
-            this.ghostWallSnap.style.left = `${metrics.offsetLeft + gx * step}px`;
-            this.ghostWallSnap.style.top = `${metrics.offsetTop + gy * step + metrics.cellSize}px`;
+            this.ghostWallSnap.style.left = `${metrics.offsetLeft + vgx * step}px`;
+            this.ghostWallSnap.style.top = `${metrics.offsetTop + vgy * step + metrics.cellSize}px`;
             this.ghostWallSnap.style.width = `${2 * metrics.cellSize + metrics.gapSize}px`;
             this.ghostWallSnap.style.height = `${metrics.gapSize}px`;
         } else {
-            this.ghostWallSnap.style.left = `${metrics.offsetLeft + gx * step + metrics.cellSize}px`;
-            this.ghostWallSnap.style.top = `${metrics.offsetTop + gy * step}px`;
+            this.ghostWallSnap.style.left = `${metrics.offsetLeft + vgx * step + metrics.cellSize}px`;
+            this.ghostWallSnap.style.top = `${metrics.offsetTop + vgy * step}px`;
             this.ghostWallSnap.style.width = `${metrics.gapSize}px`;
             this.ghostWallSnap.style.height = `${2 * metrics.cellSize + metrics.gapSize}px`;
         }
@@ -2554,7 +2574,7 @@ class BarricadeUI {
 
     handleBoardClick(e) {
         if (this.game.winner || this.isAiThinking || this.isWatchMode) return;
-        if (this.playType === 'pve' && this.game.turn !== 1) return;
+        if (this.playType === 'pve' && this.game.turn !== (this.myPlayerRole || 1)) return;
         if (this.playType === 'puzzle' && (this.isPuzzleLocked || this.game.turn !== 1)) return;
         if (this.playType === 'online_pvp' && this.game.turn !== this.myPlayerRole) {
             this.showToast("Waiting for opponent's turn...");
@@ -3132,6 +3152,7 @@ class BarricadeUI {
         this.isAiThinking = false;
         this.wallOrientation = null;
         this.isBreakMode = false;
+        this.rebuildBoardGrid();
 
         this.btnOrientH?.classList.remove('active');
         this.btnOrientV?.classList.remove('active');
@@ -3351,6 +3372,7 @@ class BarricadeUI {
         if (!metrics) return;
 
         const step = metrics.cellSize + metrics.gapSize;
+        const flipped = this.isBoardFlipped();
 
         this.game.walls.forEach((w, idx) => {
             const wallDiv = document.createElement('div');
@@ -3372,14 +3394,17 @@ class BarricadeUI {
                 wallDiv.classList.add('puzzle-solution-break');
             }
 
+            const vgx = flipped ? (7 - w.gx) : w.gx;
+            const vgy = flipped ? (7 - w.gy) : w.gy;
+
             if (w.orientation === 'H') {
-                wallDiv.style.left = `${metrics.offsetLeft + w.gx * step}px`;
-                wallDiv.style.top = `${metrics.offsetTop + w.gy * step + metrics.cellSize}px`;
+                wallDiv.style.left = `${metrics.offsetLeft + vgx * step}px`;
+                wallDiv.style.top = `${metrics.offsetTop + vgy * step + metrics.cellSize}px`;
                 wallDiv.style.width = `${2 * metrics.cellSize + metrics.gapSize}px`;
                 wallDiv.style.height = `${metrics.gapSize}px`;
             } else {
-                wallDiv.style.left = `${metrics.offsetLeft + w.gx * step + metrics.cellSize}px`;
-                wallDiv.style.top = `${metrics.offsetTop + w.gy * step}px`;
+                wallDiv.style.left = `${metrics.offsetLeft + vgx * step + metrics.cellSize}px`;
+                wallDiv.style.top = `${metrics.offsetTop + vgy * step}px`;
                 wallDiv.style.width = `${metrics.gapSize}px`;
                 wallDiv.style.height = `${2 * metrics.cellSize + metrics.gapSize}px`;
             }
@@ -3414,14 +3439,16 @@ class BarricadeUI {
             const sol = this.game.currentPuzzle.solution;
             const solDiv = document.createElement('div');
             solDiv.className = 'puzzle-solution-wall';
+            const svx = flipped ? (7 - sol.gx) : sol.gx;
+            const svy = flipped ? (7 - sol.gy) : sol.gy;
             if (sol.orientation === 'H') {
-                solDiv.style.left = `${metrics.offsetLeft + sol.gx * step}px`;
-                solDiv.style.top = `${metrics.offsetTop + sol.gy * step + metrics.cellSize}px`;
+                solDiv.style.left = `${metrics.offsetLeft + svx * step}px`;
+                solDiv.style.top = `${metrics.offsetTop + svy * step + metrics.cellSize}px`;
                 solDiv.style.width = `${2 * metrics.cellSize + metrics.gapSize}px`;
                 solDiv.style.height = `${metrics.gapSize}px`;
             } else {
-                solDiv.style.left = `${metrics.offsetLeft + sol.gx * step + metrics.cellSize}px`;
-                solDiv.style.top = `${metrics.offsetTop + sol.gy * step}px`;
+                solDiv.style.left = `${metrics.offsetLeft + svx * step + metrics.cellSize}px`;
+                solDiv.style.top = `${metrics.offsetTop + svy * step}px`;
                 solDiv.style.width = `${metrics.gapSize}px`;
                 solDiv.style.height = `${2 * metrics.cellSize + metrics.gapSize}px`;
             }
