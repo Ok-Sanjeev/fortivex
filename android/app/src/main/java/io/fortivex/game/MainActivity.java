@@ -29,6 +29,8 @@ import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -59,9 +61,14 @@ public class MainActivity extends AppCompatActivity {
             insetsController.setAppearanceLightNavigationBars(false);
         }
 
-        // Layout container
+        // Layout container with system-bar insets so status/nav bars never overlap WebView UI (Android 15+)
         FrameLayout rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.parseColor("#090D16"));
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
 
         mWebView = new WebView(this);
         mWebView.setBackgroundColor(Color.parseColor("#090D16"));
