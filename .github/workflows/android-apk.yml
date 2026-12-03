@@ -7,6 +7,7 @@ on:
 
 jobs:
   build-apk:
+    name: Build Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -17,10 +18,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
       - name: Sync Android assets & run Node tests
         run: |
-          npm ci
+          npm ci || npm install
           npm run sync:android
           npm test
 
@@ -30,43 +32,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Setup Gradle 8.2
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.2'
 
       - name: Build Debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Build Signed Release APK (when keystore secrets are configured)
-        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
-        working-directory: android
-        env:
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/fortivex-release.jks
-          gradle assembleRelease --no-daemon \
-            -PRELEASE_STORE_FILE=fortivex-release.jks \
-            -PRELEASE_STORE_PASSWORD="$RELEASE_STORE_PASSWORD" \
-            -PRELEASE_KEY_ALIAS="$RELEASE_KEY_ALIAS" \
-            -PRELEASE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+      - name: Verify Debug APK exists
+        run: ls -lh android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: fortivex-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload Release APK Artifact
-        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: fortivex-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
