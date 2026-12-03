@@ -101,7 +101,22 @@ npm test
 ```bash
 npm run sync:android
 ```
-Release `.aab` and `.apk` bundles are built automatically via `.github/workflows/android-release.yml` on push to `main`.
+APKs are built automatically via `.github/workflows/android-apk.yml` on push to `main` or `hybrid-android-apk`.
+
+### Android APK — Download, Install & Offline/Online Mode
+
+1. **Download the APK:**
+   - Open the repository's **Actions** tab on GitHub -> **Build Fortivex Android APK** -> latest workflow run -> **Artifacts** (`fortivex-debug-apk` or `fortivex-release-apk`), or build locally using [ANDROID_APK_BUILD.md](ANDROID_APK_BUILD.md).
+2. **Enable Installation from Unknown Sources (Android):**
+   - Open the downloaded `.apk` file on your phone (via Files or Browser Downloads).
+   - If prompted, tap **Settings** and enable **Allow from this source** (or **Install unknown apps** for your browser/file manager).
+3. **Install & Update:**
+   - Tap **Install**. When updating to a newer version signed with the same keystore, install the new `.apk` directly over the existing app to preserve local stats, preferences, and puzzle progress. (Switching between Debug and Release signatures requires uninstalling the old build first.)
+4. **Offline vs. Online Gameplay:**
+   - **Offline (No Internet Required):** **vs Computer** (all 4 AI difficulties), **Local Pass & Play** (Classic Normal, Barricade Breaking, King of the Hill), and **Daily Tactical Puzzles** run 100% locally from bundled APK assets with zero server dependency.
+   - **Online (When Internet & Backend Are Available):** **Play Ranked**, **Custom Rooms**, **Leaderboards**, **Spectating**, and **Match History** automatically connect over HTTPS/WSS to the configured backend (`fortivex_server_url`) and recover automatically when connectivity returns.
+
+See [OFFLINE_ONLINE_ARCHITECTURE.md](OFFLINE_ONLINE_ARCHITECTURE.md) and [ANDROID_TEST_REPORT.md](ANDROID_TEST_REPORT.md) for technical details.
 
 ### Docker (Non-Root `USER node`)
 ```bash

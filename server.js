@@ -113,7 +113,9 @@ const DEFAULT_ALLOWED_ORIGINS = [
     'capacitor://localhost',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
-    'https://fortivex.onrender.com'
+    'https://fortivex.onrender.com',
+    'https://appassets.androidplatform.net',
+    'file://'
 ];
 
 const ENV_ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS

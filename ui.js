@@ -29,15 +29,41 @@ function escapeHtml(str) {
 // ==========================================
 const FORTIVEX_CLOUD_BACKEND = 'https://fortivex.onrender.com';
 
-function getFortivexApiBase() {
-    if (typeof window !== 'undefined' && window.FORTIVEX_SERVER_URL) {
-        return window.FORTIVEX_SERVER_URL.replace(/\/+$/, '');
+function isValidFortivexServerUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    try {
+        const parsed = new URL(rawUrl.trim());
+        if (parsed.protocol === 'https:') return true;
+        if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '10.0.2.2')) {
+            return true;
+        }
+        return false;
+    } catch (e) {
+        return false;
     }
-    if (typeof window !== 'undefined' && window.location) {
-        const proto = window.location.protocol;
-        const host = window.location.host;
-        if (host && host !== '' && (proto === 'http:' || proto === 'https:')) {
-            return `${proto}//${host}`;
+}
+
+function getFortivexApiBase() {
+    if (typeof window !== 'undefined') {
+        if (isValidFortivexServerUrl(window.FORTIVEX_SERVER_URL)) {
+            return window.FORTIVEX_SERVER_URL.trim().replace(/\/+$/, '');
+        }
+        try {
+            const nativeUrl = window.FortivexNative && typeof window.FortivexNative.getServerUrl === 'function'
+                ? window.FortivexNative.getServerUrl()
+                : '';
+            if (isValidFortivexServerUrl(nativeUrl)) {
+                return nativeUrl.trim().replace(/\/+$/, '');
+            }
+        } catch (e) {}
+        if (window.location) {
+            const proto = window.location.protocol;
+            const host = window.location.host;
+            const hostname = window.location.hostname;
+            // appassets.androidplatform.net serves bundled local APK assets, not the API server
+            if (host && host !== '' && hostname !== 'appassets.androidplatform.net' && (proto === 'http:' || proto === 'https:')) {
+                return `${proto}//${host}`;
+            }
         }
     }
     return FORTIVEX_CLOUD_BACKEND;
@@ -47,9 +73,33 @@ function getFortivexWsUrl() {
     const apiBase = getFortivexApiBase();
     if (apiBase.startsWith('https:')) {
         return apiBase.replace(/^https:/, 'wss:');
-    } else {
-        return apiBase.replace(/^http:/, 'ws:');
     }
+    return apiBase.replace(/^http:/, 'ws:');
+}
+
+function safeParseJson(raw, fallback) {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    try {
+        const parsed = JSON.parse(raw);
+        return (parsed !== null && parsed !== undefined) ? parsed : fallback;
+    } catch (e) {
+        return fallback;
+    }
+}
+
+function safeGetStorage(key, fallback = null) {
+    try {
+        const val = localStorage.getItem(key);
+        return val !== null ? val : fallback;
+    } catch (e) {
+        return fallback;
+    }
+}
+
+function safeSetStorage(key, value) {
+    try {
+        localStorage.setItem(key, String(value));
+    } catch (e) {}
 }
 
 // Intercept fetch for seamless relative /api/ support, Bearer token injection, and 401 handling
@@ -138,10 +188,23 @@ class BarricadeUI {
     }
 
     getSessionToken() {
-        return localStorage.getItem('fortivex_session_token') || null;
+        return safeGetStorage('fortivex_session_token', null);
+    }
+
+    isDeviceOnline() {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return false;
+        }
+        try {
+            if (typeof window !== 'undefined' && window.FortivexNative && typeof window.FortivexNative.isNetworkAvailable === 'function') {
+                return !!window.FortivexNative.isNetworkAvailable();
+            }
+        } catch (e) {}
+        return true;
     }
 
     createGuestSession() {
+        if (!this.isDeviceOnline()) return Promise.resolve(null);
         if (this._creatingGuestSession) return this._creatingGuestSession;
         this._creatingGuestSession = fetch('/api/auth/guest', { method: 'POST' })
             .then(res => res.json())
@@ -190,16 +253,18 @@ class BarricadeUI {
             localStorage.setItem('fortivex_username', storedUser);
         }
 
-        this.userRating = parseInt(localStorage.getItem('fortivex_elo') || localStorage.getItem('barricade_elo') || '1200', 10);
+        this.userRating = parseInt(safeGetStorage('fortivex_elo') || safeGetStorage('barricade_elo') || '1200', 10);
+        if (!Number.isFinite(this.userRating) || this.userRating < 100) this.userRating = 1200;
 
         // Individual streak tracked per user: defaults to 0 for users unless accumulated
         const streakKey = `fortivex_streak_${this.username}`;
-        const storedStreak = localStorage.getItem(streakKey) || localStorage.getItem(`barricade_streak_${this.username}`);
-        this.userStreak = storedStreak !== null ? parseInt(storedStreak, 10) : 0;
+        const storedStreak = safeGetStorage(streakKey) || safeGetStorage(`barricade_streak_${this.username}`);
+        const parsedStreak = storedStreak !== null ? parseInt(storedStreak, 10) : 0;
+        this.userStreak = Number.isFinite(parsedStreak) && parsedStreak >= 0 ? parsedStreak : 0;
 
         // Client ID for real server heartbeat and room tracking
-        this.clientId = localStorage.getItem('fortivex_client_id') || localStorage.getItem('barricade_client_id') || ('c_' + Math.random().toString(36).substring(2, 10));
-        localStorage.setItem('fortivex_client_id', this.clientId);
+        this.clientId = safeGetStorage('fortivex_client_id') || safeGetStorage('barricade_client_id') || ('c_' + Math.random().toString(36).substring(2, 10));
+        safeSetStorage('fortivex_client_id', this.clientId);
 
         // Room and Online Multiplayer state
         this.activeRoomCode = null;
@@ -210,57 +275,88 @@ class BarricadeUI {
         this.roomPollInterval = null;
         this.lastSyncedMoveIndex = 0;
         this.ws = null;
+        this.wsReconnectAttempts = 0;
+        this.wsReconnectTimer = null;
+        this.hasBeenOnline = false;
 
-        // Register or sync with centralized server
-        if (!this.userId || !sessionToken) {
-            this.createGuestSession();
-        } else {
-            fetch(`/api/user/profile?userId=${encodeURIComponent(this.userId)}`)
-                .then(res => res.json())
-                .then(data => {
-                    if (data.success && data.user) {
-                        this.username = data.user.username;
-                        this.userRating = data.user.rating;
-                        this.userStreak = data.user.streak;
-                        this.isSignedIn = !data.user.isGuest;
-                        localStorage.setItem('fortivex_username', this.username);
-                        localStorage.setItem('fortivex_elo', this.userRating);
-                        this.render();
-                    } else {
-                        this.createGuestSession();
-                    }
-                })
-                .catch(() => {});
+        // Only contact backend on startup if device is online; never block offline boot
+        if (this.isDeviceOnline()) {
+            if (!this.userId || !sessionToken) {
+                this.createGuestSession();
+            } else {
+                fetch(`/api/user/profile?userId=${encodeURIComponent(this.userId)}`)
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.success && data.user) {
+                            this.username = data.user.username;
+                            this.userRating = data.user.rating;
+                            this.userStreak = data.user.streak;
+                            this.isSignedIn = !data.user.isGuest;
+                            safeSetStorage('fortivex_username', this.username);
+                            safeSetStorage('fortivex_elo', this.userRating);
+                            this.render();
+                        } else {
+                            this.createGuestSession();
+                        }
+                    })
+                    .catch(() => {});
+            }
+            this.initWebSocket();
         }
+    }
 
-        // Initialize Real-time WebSockets
-        this.initWebSocket();
+    clearWsReconnectTimer() {
+        if (this.wsReconnectTimer) {
+            clearTimeout(this.wsReconnectTimer);
+            this.wsReconnectTimer = null;
+        }
+    }
+
+    scheduleWsReconnect() {
+        this.clearWsReconnectTimer();
+        if (!this.isDeviceOnline()) return;
+        const maxRetries = 8;
+        if (this.wsReconnectAttempts >= maxRetries) return;
+        const delayMs = Math.min(30000, 2000 * Math.pow(2, this.wsReconnectAttempts));
+        this.wsReconnectAttempts++;
+        this.wsReconnectTimer = setTimeout(() => {
+            this.wsReconnectTimer = null;
+            this.initWebSocket();
+        }, delayMs);
     }
 
     initWebSocket() {
         if (typeof WebSocket === 'undefined') return;
+        if (!this.isDeviceOnline()) return;
         if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
             return;
         }
 
+        this.clearWsReconnectTimer();
         const wsUrl = getFortivexWsUrl();
 
         try {
-            this.ws = new WebSocket(wsUrl);
+            const socket = new WebSocket(wsUrl);
+            this.ws = socket;
 
-            this.ws.onopen = () => {
-                console.log('⚡ Connected to FORTIVEX Real-Time WebSocket Server');
+            socket.onopen = () => {
+                if (this.ws !== socket) return;
+                this.wsReconnectAttempts = 0;
+                this.hasBeenOnline = true;
+                this.clearWsReconnectTimer();
                 if (this.offlineBanner) {
                     this.offlineBanner.classList.add('reconnected');
                     if (this.offlineText) this.offlineText.textContent = '✅ Connected to Fortivex Cloud';
                     setTimeout(() => {
-                        this.offlineBanner.style.display = 'none';
-                        this.offlineBanner.classList.remove('reconnected');
+                        if (this.offlineBanner) {
+                            this.offlineBanner.style.display = 'none';
+                            this.offlineBanner.classList.remove('reconnected');
+                        }
                     }, 2000);
                 }
 
                 if (this.playType === 'online_pvp' && this.activeRoomCode) {
-                    this.ws.send(JSON.stringify({
+                    socket.send(JSON.stringify({
                         type: 'reconnect_room',
                         code: this.activeRoomCode,
                         token: this.getSessionToken(),
@@ -269,7 +365,8 @@ class BarricadeUI {
                 }
             };
 
-            this.ws.onmessage = (event) => {
+            socket.onmessage = (event) => {
+                if (this.ws !== socket) return;
                 try {
                     const data = JSON.parse(event.data);
                     this.handleWebSocketMessage(data);
@@ -278,15 +375,26 @@ class BarricadeUI {
                 }
             };
 
-            this.ws.onclose = () => {
-                if (this.offlineBanner) {
+            socket.onclose = () => {
+                if (this.ws !== socket) return;
+                this.ws = null;
+                if (!this.isDeviceOnline()) {
+                    if (this.offlineBanner && this.playType === 'online_pvp') {
+                        this.offlineBanner.style.display = 'flex';
+                        if (this.offlineText) this.offlineText.textContent = '⚠️ Offline — Waiting for network...';
+                    }
+                    return;
+                }
+                if (this.offlineBanner && (this.playType === 'online_pvp' || this.hasBeenOnline)) {
                     this.offlineBanner.style.display = 'flex';
                     if (this.offlineText) this.offlineText.textContent = '⚠️ Connection Interrupted — Reconnecting...';
                 }
-                setTimeout(() => this.initWebSocket(), 2500);
+                this.scheduleWsReconnect();
             };
         } catch (e) {
             console.warn('WebSocket init fallback to polling:', e);
+            this.ws = null;
+            this.scheduleWsReconnect();
         }
     }
 
@@ -1154,15 +1262,39 @@ class BarricadeUI {
         this.btnDeleteAccountTrigger?.addEventListener('click', () => this.deleteUserAccount());
 
         // Global Network State Listeners
-        window.addEventListener('online', () => {
-            console.log('🌐 Online event detected');
+        const handleNetworkOnline = () => {
+            this.wsReconnectAttempts = 0;
+            this.clearWsReconnectTimer();
+            if (!this.userId || !this.getSessionToken()) {
+                this.createGuestSession();
+            }
             this.initWebSocket();
-        });
-        window.addEventListener('offline', () => {
-            console.log('⚠️ Offline event detected');
-            if (this.offlineBanner) {
+            this.fetchPublicRooms();
+        };
+
+        const handleNetworkOffline = () => {
+            this.clearWsReconnectTimer();
+            if (this.ws) {
+                try { this.ws.close(); } catch (e) {}
+                this.ws = null;
+            }
+            if (this.statOnlinePlayers) {
+                this.statOnlinePlayers.textContent = 'Offline Mode';
+            }
+            if (this.statActiveMatches) {
+                this.statActiveMatches.textContent = 'Bot, Local & Puzzles ready';
+            }
+            if (this.offlineBanner && (this.playType === 'online_pvp' || this.isSearchingMatchmaking)) {
                 this.offlineBanner.style.display = 'flex';
-                if (this.offlineText) this.offlineText.textContent = '⚠️ Network Disconnected — Reconnecting to Fortivex...';
+                if (this.offlineText) this.offlineText.textContent = '⚠️ Network Disconnected — Waiting to reconnect...';
+            }
+        };
+
+        window.addEventListener('online', handleNetworkOnline);
+        window.addEventListener('offline', handleNetworkOffline);
+        window.addEventListener('fortivex:resume', () => {
+            if (this.isDeviceOnline()) {
+                handleNetworkOnline();
             }
         });
 
@@ -1185,6 +1317,15 @@ class BarricadeUI {
     // ==========================================
     startServerHeartbeat() {
         const sendBeat = () => {
+            if (!this.isDeviceOnline()) {
+                if (this.statOnlinePlayers) {
+                    this.statOnlinePlayers.textContent = 'Offline Mode';
+                }
+                if (this.statActiveMatches) {
+                    this.statActiveMatches.textContent = 'Bot, Local & Puzzles ready';
+                }
+                return;
+            }
             const status = (this.currentView === 'game' && !this.game.winner) ? 'game' : 'lobby';
             fetch('/api/heartbeat', {
                 method: 'POST',
@@ -1228,6 +1369,7 @@ class BarricadeUI {
     }
 
     fetchPublicRooms(filter = this.activePublicFilter || 'all') {
+        if (!this.isDeviceOnline()) return;
         fetch(`/api/rooms/public?filter=${filter}`)
             .then(res => res.json())
             .then(data => {
@@ -1343,6 +1485,10 @@ class BarricadeUI {
     // REAL ONLINE RANKED MATCHMAKING FLOW
     // ==========================================
     startRankedMatchmaking(config = null) {
+        if (!this.isDeviceOnline()) {
+            this.showToast('You are offline. Connect to the internet for Ranked matchmaking.');
+            return;
+        }
         const modeConfig = config || this.selectedRankedMode || { mode: 'classic', gameplayMode: 'normal', breakCost: 0, walls: 10 };
         this.selectedRankedMode = modeConfig;
 
@@ -1653,6 +1799,10 @@ class BarricadeUI {
     // BUILD ROOM & JOIN ROOM FLOW
     // ==========================================
     openFriendsSheet(activeTab = 'build', prefillCode = '') {
+        if (!this.isDeviceOnline()) {
+            this.showToast('You are offline. Connect to the internet for online rooms.');
+            return;
+        }
         const randCode = 'FORT-' + Math.floor(1000 + Math.random() * 9000);
         const codeEl = document.getElementById('display-room-code');
         if (codeEl) codeEl.textContent = randCode;
@@ -2684,7 +2834,8 @@ class BarricadeUI {
         const todayStr = new Date().toISOString().slice(0, 10);
         this.dailyPuzzles = BarricadeGame.getDailyPuzzles(todayStr);
 
-        let solvedToday = JSON.parse(localStorage.getItem('fortivex_daily_' + todayStr) || localStorage.getItem('barricade_daily_' + todayStr) || '[]');
+        let solvedToday = safeParseJson(safeGetStorage('fortivex_daily_' + todayStr) || safeGetStorage('barricade_daily_' + todayStr), []);
+        if (!Array.isArray(solvedToday)) solvedToday = [];
         if (isReplay) {
             this.dailyPuzzleIdx = 0;
         } else {
@@ -2736,7 +2887,8 @@ class BarricadeUI {
             this.showPuzzleSolutionActive = false;
 
             const todayStr = new Date().toISOString().slice(0, 10);
-            let solvedToday = JSON.parse(localStorage.getItem('fortivex_daily_' + todayStr) || localStorage.getItem('barricade_daily_' + todayStr) || '[]');
+            let solvedToday = safeParseJson(safeGetStorage('fortivex_daily_' + todayStr) || safeGetStorage('barricade_daily_' + todayStr), []);
+        if (!Array.isArray(solvedToday)) solvedToday = [];
             if (!solvedToday.includes(this.dailyPuzzleIdx)) {
                 solvedToday.push(this.dailyPuzzleIdx);
                 localStorage.setItem('fortivex_daily_' + todayStr, JSON.stringify(solvedToday));
@@ -2778,7 +2930,8 @@ class BarricadeUI {
         const delta = isWin ? 30 : -30;
         const beforeElo = this.userRating;
 
-        if (this.isRanked) {
+        // Strictly award/deduct online Elo only for online matches when connected
+        if (this.isRanked && this.playType === 'online_pvp' && this.isDeviceOnline()) {
             this.userRating = Math.max(100, this.userRating + delta);
             if (isWin) {
                 this.userStreak++;
@@ -2786,8 +2939,18 @@ class BarricadeUI {
                 this.userStreak = 0; // Personal streak resets on ranked loss
             }
 
-            localStorage.setItem('fortivex_elo', this.userRating);
-            localStorage.setItem(`fortivex_streak_${this.username}`, this.userStreak);
+            safeSetStorage('fortivex_elo', this.userRating);
+            safeSetStorage(`fortivex_streak_${this.username}`, this.userStreak);
+        } else if (this.playType === 'pve' || this.playType === 'pvp') {
+            // Persist local offline match statistics separately without touching online Elo
+            const localStats = safeParseJson(safeGetStorage('fortivex_local_stats'), { botGames: 0, botWins: 0, localGames: 0 });
+            if (this.playType === 'pve') {
+                localStats.botGames = (localStats.botGames || 0) + 1;
+                if (isWin) localStats.botWins = (localStats.botWins || 0) + 1;
+            } else {
+                localStats.localGames = (localStats.localGames || 0) + 1;
+            }
+            safeSetStorage('fortivex_local_stats', JSON.stringify(localStats));
         }
 
         // Open Game Over Sheet
@@ -2817,6 +2980,10 @@ class BarricadeUI {
     }
 
     startWatchMode() {
+        if (!this.isDeviceOnline()) {
+            this.showToast('You are offline. Connect to the internet to spectate live matches.');
+            return;
+        }
         this.playType = 'watch';
         this.isWatchMode = true;
         this.startNewMatch({ mode: 'classic', initialWalls: 10, timeSec: 300 });
@@ -3736,6 +3903,12 @@ class BarricadeUI {
         const list = document.getElementById('leaderboard-players-list');
         const sheet = document.getElementById('leaderboard-sheet');
         if (!list || !sheet) return;
+
+        if (!this.isDeviceOnline()) {
+            list.innerHTML = '<div style="text-align:center; padding: 24px; color: #94a3b8; font-size: 0.85rem;">Offline Mode — Connect to the internet to view the online leaderboard.</div>';
+            sheet.classList.add('open');
+            return;
+        }
 
         list.innerHTML = '<div style="text-align:center; padding: 24px; color: #94a3b8; font-size: 0.82rem;">Loading rankings...</div>';
         sheet.classList.add('open');

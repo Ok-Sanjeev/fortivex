@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "sync:android": "node -e \"const fs=require('fs'),p=require('path');const d='android/app/src/main/assets';fs.mkdirSync(d,{recursive:true});for(const f of ['index.html','bootstrap.js','game.js','ui.js','ai.js','audio.js','ranks.js','styles.css','manifest.json','sw.js','privacy.html'])if(fs.existsSync(f))fs.copyFileSync(f,p.join(d,f));console.log('Synced web assets to',d);\"",
-    "test": "node tests/engine.test.js && node tests/backend.test.js && node tests/ai_benchmark.test.js && node tests/profile.test.js && node tests/multiplayer.test.js && node tests/security.test.js && node tests/auth.test.js && node tests/resilience.test.js && node tests/csp.test.js && node tests/load_benchmark.test.js",
+    "test": "node tests/engine.test.js && node tests/backend.test.js && node tests/ai_benchmark.test.js && node tests/profile.test.js && node tests/multiplayer.test.js && node tests/security.test.js && node tests/auth.test.js && node tests/resilience.test.js && node tests/csp.test.js && node tests/offline_hybrid.test.js && node tests/load_benchmark.test.js",
     "test:load": "node tests/load_benchmark.test.js"
   },
   "keywords": [

@@ -20,22 +20,26 @@ import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends AppCompatActivity {
 
     private WebView mWebView;
     private ConnectivityManager mConnectivityManager;
     private ConnectivityManager.NetworkCallback mNetworkCallback;
+    private String mConfiguredServerUrl = "";
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     @Override
@@ -83,26 +87,42 @@ public class MainActivity extends AppCompatActivity {
         // Hardware Acceleration
         mWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
-        // Add JavaScript Interface for Native Hardware Capabilities
+        // Resolve backend URL BEFORE WebView loads any JS so FortivexNative.getServerUrl() is ready immediately
+        String intentServerUrl = getIntent().getStringExtra("server_url");
+        String resourceServerUrl = getString(R.string.fortivex_server_url);
+        String rawServerUrl = (intentServerUrl != null && !intentServerUrl.trim().isEmpty())
+                ? intentServerUrl.trim()
+                : (resourceServerUrl != null ? resourceServerUrl.trim() : "");
+        mConfiguredServerUrl = rawServerUrl.startsWith("https://") ? rawServerUrl.replaceAll("/+$", "") : "";
+
+        // Serve bundled APK assets on a secure HTTPS origin via WebViewAssetLoader
+        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+
+        // Add JavaScript Interface for Native Hardware & Config Capabilities
         mWebView.addJavascriptInterface(new FortivexNativeInterface(this), "FortivexNative");
 
         mWebView.setWebChromeClient(new WebChromeClient());
         mWebView.setWebViewClient(new WebViewClient() {
+            @Nullable
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return false; // Load all game pages inside Fortivex container
+                return false; // Keep Fortivex navigation inside WebView
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                String configuredUrl = getString(R.string.fortivex_server_url).trim();
-                String safeUrl = configuredUrl.replace("\\", "\\\\").replace("\"", "\\\"");
-                // Inject native indicator and configured production backend URL to Web JS
+                String safeUrl = mConfiguredServerUrl.replace("\\", "\\\\").replace("\"", "\\\"");
                 mWebView.evaluateJavascript(
                         "window.IS_NATIVE_ANDROID = true;" +
-                        (safeUrl.isEmpty() ? "" : "window.FORTIVEX_SERVER_URL = \"" + safeUrl + "\";") +
-                        "console.log('[FortivexNative] Android bridge active');",
+                        (safeUrl.isEmpty() ? "" : "window.FORTIVEX_SERVER_URL = \"" + safeUrl + "\";"),
                         null
                 );
             }
@@ -111,14 +131,8 @@ public class MainActivity extends AppCompatActivity {
         // Register Network Monitor to dispatch events to JS on network recovery
         registerNetworkMonitoring();
 
-        // Load Game assets or server URL
-        String serverUrl = getIntent().getStringExtra("server_url");
-        if (serverUrl != null && !serverUrl.isEmpty()) {
-            mWebView.loadUrl(serverUrl);
-        } else {
-            // Default: local bundled assets or local dev server
-            mWebView.loadUrl("file:///android_asset/index.html");
-        }
+        // Always load bundled offline-first assets from secure HTTPS asset origin
+        mWebView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
     }
 
     private void registerNetworkMonitoring() {
@@ -183,6 +197,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (mWebView != null) {
+            mWebView.onResume();
+            mWebView.resumeTimers();
+            mWebView.evaluateJavascript("window.dispatchEvent(new Event('fortivex:resume'));", null);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (mWebView != null) {
+            mWebView.evaluateJavascript("window.dispatchEvent(new Event('fortivex:pause'));", null);
+            mWebView.pauseTimers();
+            mWebView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         if (mConnectivityManager != null && mNetworkCallback != null) {
@@ -228,6 +262,25 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void exitApp() {
             finish();
+        }
+
+        @JavascriptInterface
+        public String getServerUrl() {
+            return mConfiguredServerUrl;
+        }
+
+        @JavascriptInterface
+        public boolean isNetworkAvailable() {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            }
+            android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+            return info != null && info.isConnected();
         }
     }
 }
